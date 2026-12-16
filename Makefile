@@ -5,7 +5,6 @@
 # lint honour GOOS.
 
 KIT := github.com/buildwarden/buildwarden
-GOLANGCI_LINT ?= golangci-lint
 # EXE is ".exe" when the target OS is Windows; go env GOEXE follows GOOS.
 EXE := $(shell go env GOEXE)
 # The guests run the host's architecture.
@@ -57,7 +56,7 @@ lint:
 	@test -z "$$(gofmt -l cmd internal tools)" || \
 		{ echo "gofmt: not formatted:"; gofmt -l cmd internal tools; exit 1; }
 	go vet ./...
-	$(GOLANGCI_LINT) run
+	golangci-lint run
 
 # The driver contract's conformance suite at the pin, both tiers, against the
 # driver binary DRIVER. The lifecycle tier runs real builds, so it needs a

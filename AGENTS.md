@@ -19,7 +19,70 @@ has its own, live in
 How work is designed, queued, reviewed and merged here is `LOOP.md` in
 [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow);
 this repository's profile under it is [`loop-profile.yaml`](loop-profile.yaml).
-Before pushing, run `make lint` and `make test`.
+Before pushing, run `make lint` and `make test`, and `make lint` with
+`GOOS=darwin` and `GOOS=windows` when you touched files built for them.
+
+## Where things are
+
+| You need | Read |
+|---|---|
+| The binary's `main` | [`cmd/warden-driver-qemu/`](cmd/warden-driver-qemu/) |
+| The driver: its commands for the kit, run, reap, doctor, images, the background refresh | [`internal/qemu/`](internal/qemu/); `command.go` maps the contract's commands |
+| The direct-boot build VM's initramfs | [`tools/build-vm/`](tools/build-vm/), built by `make assets` with the relay VM from buildwarden's `tools/relay-vm` at the pin |
+| What a user reads | [`docs/driver.md`](docs/driver.md) and [`docs/installation.md`](docs/installation.md) |
+| The kit, `warden`, the Go relay, `warden-io`, the relay VM's scripts and the contract's suite | `github.com/buildwarden/buildwarden` at the version `go.mod` requires (the kit pin), moved by an ordinary item; `make build`, `make assets` and `make driver-conformance` build them from it |
+
+The driver imports only the kit of buildwarden's module: `driver`,
+`driver/buildlink`, `driver/drivercmd`, `driver/linuxguest`,
+`driver/relaysource`, `driver/relayvm`, `driver/resolvers`,
+`driver/winguest`, `ledger` and `relaycfg` (a test in
+`cmd/warden-driver-qemu` checks). buildwarden keeps a frozen copy of the
+driver, linked into `warden`, until its removal; changes are made here.
+
+## Tests
+
+`make test` runs the unit tests: the commands, reap over a fake process
+table and over live processes (macOS and Linux), the background refresh, and
+`tools/build-vm`'s scripts as text. CI also runs `make lint` for Linux,
+macOS and Windows, `make build`, and the driver contract's static tier
+(`make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"`), all on
+Linux.
+
+How `macos-qemu` validates, from this repository at the pushed head, with no
+other `warden-driver-qemu` on `PATH`, after `make test`, `make build` and
+`make assets`, with `dist/warden`. Linux guests only: Windows guests are not
+natively validated (`qemu-windows-guests`).
+
+1. Host: `dist/warden doctor --driver qemu` ends with `ok`; `dist/warden
+   driver list` shows the driver beside warden; `dist/warden setup --driver
+   qemu` prints its one line.
+2. Builds: a direct-boot build and `warden inspect`; a Containerfile `FROM
+   alpine:3.21` with a `COPY` and an HTTPS fetch, then `warden inspect
+   --verify-disks`; `warden image prepare --driver qemu ubuntu:24.04`, then a
+   build with `--image` on it, `image list` and `image verify`. The build's
+   `driver.json` names the driver beside warden.
+3. Ends: a build ended by `SIGINT` (exit 130) and by `SIGTERM` (exit 1);
+   `kill -9` of `warden` mid-build, after which the driver stops both QEMUs
+   by itself; `kill -9` of the driver alone, after which `warden` reaps both
+   QEMUs; the driver stopped with `kill -STOP` and `warden` killed, after
+   which `warden clean --driver qemu` kills the run process and both QEMUs
+   and removes the work directory, and a second clean removes 0;
+   `--keep-vms`, then `warden clean`, which leaves the kept directory. After
+   each, `ps -A -ww -o pid,args` shows no `qemu-system-*` naming the build's
+   work directory, and the temporary root holds no `warden-qemu-<id>-*` but a
+   kept one.
+4. The suite: `make driver-conformance DRIVER_CONFORMANCE_FLAGS="--guest
+   linux ..."`, both tiers, the flags used recorded.
+5. Comparison: doctor, setup, image list, image verify and a direct-boot
+   build's output, against a `warden` at the same pin with no driver binary
+   (the linked copy) on the same Mac: they differ only by the binary's own
+   changes (the driver list's line, the kit's error prefix, the fix texts
+   naming `make assets`, the bug URL, clean's reaping of dead builds, the
+   teardown when `warden` dies, image list's order beside a vz binary, and
+   the refresh log's last line).
+
+`qemu-any`, the Linux host, waits for a Linux machine; CI's Linux jobs are
+the Linux run meanwhile.
 
 ## Working here
 

@@ -8,9 +8,10 @@ import (
 )
 
 // hostProcesses is the process table of a system the driver does not look
-// processes up on: every lookup is an error, so a state file that names a
-// process is never reported as reaped here.
+// processes up on: run saves no run process, and every lookup is an error, so
+// a dead build is never reported as reaped here.
 var hostProcesses = processes{
+	none:       true,
 	started:    func(int) (string, bool, error) { return "", false, errNoProcesses() },
 	executable: func(int) (string, error) { return "", errNoProcesses() },
 	prefixed:   func(string) ([]process, error) { return nil, errNoProcesses() },

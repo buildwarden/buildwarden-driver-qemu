@@ -19,8 +19,9 @@ import (
 type state struct {
 	// Run is the run process of the build: its ID, the start time the
 	// system reports for it and its executable. reap kills a process only
-	// when all three still match, so a reused ID is never killed.
-	Run process `json:"run"`
+	// when all three still match, so a reused ID is never killed. It is
+	// absent on a system the driver does not look processes up on.
+	Run process `json:"run,omitzero"`
 	// TmpRoot is the directory the work directory is made in: the request's
 	// tmpdir, else the system's as the build saw it, which a later warden
 	// clean may see differently (under sudo most of all).
@@ -43,6 +44,9 @@ type process struct {
 // host's is hostProcesses; it is written for macOS and Linux, and on any
 // other system every lookup is an error.
 type processes struct {
+	// none is true on a system the driver does not look processes up on:
+	// run saves no run process there, and reap's lookups are errors.
+	none bool
 	// started is the start time of the live process with the ID pid; found
 	// is false when there is none.
 	started func(pid int) (started string, found bool, err error)
@@ -238,7 +242,9 @@ func workDirs(root, id string) ([]string, error) {
 // newWorkDir saves the build's state file and only then makes the build's
 // work directory, the first thing a build creates (DRV-61): the state names
 // this process and the directory the work directory is made in, which reap
-// needs and the build ID does not give. The work directory is made in that
+// needs and the build ID does not give. On a system the driver does not look
+// processes up on it names the directory alone, and the build runs; reap of
+// it is exit 1 there, at the listing of QEMU processes. The work directory is made in that
 // directory as recorded, so that its path in QEMU's command line starts with
 // it.
 func (d *Driver) newWorkDir(req *driver.BuildRequest, start *driver.Start) (string,
@@ -252,12 +258,13 @@ func (d *Driver) newWorkDir(req *driver.BuildRequest, start *driver.Start) (stri
 		if ps == nil {
 			ps = &hostProcesses
 		}
-		self, err := ps.self()
-		if err != nil {
-			return "", err
+		st := state{TmpRoot: root}
+		if !ps.none {
+			if st.Run, err = ps.self(); err != nil {
+				return "", err
+			}
 		}
-		err = drivercmd.SaveState(start.StateFile, state{Run: self, TmpRoot: root})
-		if err != nil {
+		if err := drivercmd.SaveState(start.StateFile, st); err != nil {
 			return "", err
 		}
 	}

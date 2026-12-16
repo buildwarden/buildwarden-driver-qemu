@@ -127,7 +127,8 @@ process, when it is still the build's, its QEMUs and its work directory, each
 reported on a line of its own (`Removing the build's QEMU, process <pid>
 (<executable>)`, `Removing <dir>`). A directory a `--keep-vms` build left is
 not a dead build's and is kept. On Windows, which is not a host the driver
-supports, a killed build cannot be reaped: `warden clean` exits 1 for it.
+supports, builds run but a killed build cannot be reaped: the driver does not
+look processes up there, and `warden clean` exits 1 for it.
 
 ## How it works
 
@@ -142,6 +143,7 @@ run (warden-driver-qemu, one process per build):
     Preflight: qemu-system-<host arch> and qemu-img on PATH, a build link no host
         interface holds, the relay's resolvers
     save state {run: pid, start time, executable; tmp_root}
+        (no run where the driver does not look processes up: Windows)
     work dir := <tmp_root>/warden-qemu-<build id>-XXXX
     resolve the build VM: direct boot (assets beside the driver), a cloud image or
         --image with an overlay and a CIDATA seed, or a Windows layer (a due refresh

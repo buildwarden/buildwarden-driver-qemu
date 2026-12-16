@@ -267,3 +267,46 @@ func TestRunSavesStateBeforeTheWorkDir(t *testing.T) {
 		t.Errorf("state %+v and work directory %s, root %s", st, dir, root)
 	}
 }
+
+// On a system the driver does not look processes up on, run saves a state
+// file with the recorded root and no run process, and the build goes on;
+// reap of it is exit 1 at the listing of QEMU processes and leaves the work
+// directory (decision 8).
+func TestRunWithoutProcessLookups(t *testing.T) {
+	noLookup := errors.New("no process lookups here")
+	table := &processes{
+		none:       true,
+		started:    func(int) (string, bool, error) { return "", false, noLookup },
+		executable: func(int) (string, error) { return "", noLookup },
+		prefixed:   func(string) ([]process, error) { return nil, noLookup },
+		kill:       func(int) error { return noLookup },
+	}
+	root := t.TempDir()
+	stateFile := filepath.Join(t.TempDir(), "s.state")
+	d := &Driver{procs: table}
+	dir, err := d.newWorkDir(&driver.BuildRequest{TempDir: root},
+		&driver.Start{BuildID: reapID, StateFile: stateFile})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	raw, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"run"`) {
+		t.Errorf("the state file names a run process: %s", raw)
+	}
+	var st state
+	if found, err := drivercmd.LoadState(stateFile, &st); !found || err != nil ||
+		st.TmpRoot != root || st.Run.PID != 0 {
+		t.Errorf("state %+v, found %v, %v", st, found, err)
+	}
+	removed, err := reapBuild(table, &bytes.Buffer{}, reapID, stateFile)
+	wantFixable(t, err, "could not look at the processes running qemu-system-*")
+	if removed != 0 {
+		t.Errorf("removed %d", removed)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("the work directory was removed: %v", err)
+	}
+}

@@ -1,21 +1,25 @@
 #!/bin/sh
 # Builds a minimal initramfs for the build VM (qemu direct boot, aarch64).
-# Takes the kernel modules from tools/relay-vm/.cache/linux-virt.apk, so they
-# match the relay's vmlinuz, and fetches Alpine's static busybox into
-# tools/build-vm/.cache/.
+# Takes the kernel modules from $RELAY_CACHE/linux-virt.apk, so they match the
+# relay's vmlinuz, and fetches Alpine's static busybox into
+# tools/build-vm/.cache/. RELAY_CACHE is the cache of the relay VM's build,
+# by default .tmp/relay-vm/.cache under the repository's root, where make
+# assets builds the relay VM from buildwarden's tools/relay-vm at the kit pin.
+# warden-io is the kit pin's, the version go.mod requires.
 #
 # Output: tools/build-vm/output/initramfs.cpio.gz and its link-channel stamp
 # (Uses the same vmlinuz as relay-vm)
 #
 # Dependencies: curl, cpio, gzip, tar, go, sha256sum or shasum
-# Usage: ./tools/build-vm/build-initramfs.sh
+# Usage: make assets, which runs ./tools/build-vm/build-initramfs.sh
 
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUTPUT_DIR="$SCRIPT_DIR/output"
 CACHE_DIR="$SCRIPT_DIR/.cache"
-RELAY_CACHE="$SCRIPT_DIR/../relay-vm/.cache"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+RELAY_CACHE="${RELAY_CACHE:-$REPO_ROOT/.tmp/relay-vm/.cache}"
 ROOTFS_DIR="$SCRIPT_DIR/.rootfs"
 
 ALPINE_VERSION="3.21"
@@ -29,7 +33,7 @@ BUSYBOX_SHA256="47e3f057ab7742f95245a61d9bd0908f67bcb5660777b9dbab03de1c8eb51b76
 BUSYBOX_APK="busybox-static-${BUSYBOX_VERSION}.apk"
 
 if [ ! -f "$RELAY_CACHE/linux-virt.apk" ]; then
-    echo "Error: $RELAY_CACHE/linux-virt.apk is missing; run tools/relay-vm/build-initramfs.sh first" >&2
+    echo "Error: $RELAY_CACHE/linux-virt.apk is missing; run make assets, which builds the relay VM first" >&2
     exit 1
 fi
 
@@ -111,12 +115,11 @@ for mod in \
 done
 rm -rf "$RELAY_CACHE/kernel-extract"
 
-# Cross-compile warden-io for the build VM
-MODULE_ROOT="$SCRIPT_DIR/../.."
+# Cross-compile warden-io for the build VM, at the kit pin
 echo "  Cross-compiling warden-io (linux/arm64)..."
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+(cd "$REPO_ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
     go build -ldflags="-s -w" -o "$ROOTFS_DIR/bin/warden-io" \
-    "$MODULE_ROOT/cmd/warden-io"
+    github.com/buildwarden/buildwarden/cmd/warden-io)
 
 # Init script
 cp "$SCRIPT_DIR/init" "$ROOTFS_DIR/init"

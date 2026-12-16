@@ -1,3 +1,7 @@
+// Package qemu is the qemu driver, which cmd/warden-driver-qemu runs through
+// the driver contract: a copy of buildwarden's driver/qemu at the kit pin
+// (go.mod), with the commands the kit calls (command.go), reap, its state
+// file and the background refresh it starts of itself added.
 package qemu
 
 import (
@@ -48,6 +52,12 @@ type Driver struct {
 	// Verbose enables kernel/VM console output on stderr.
 	Verbose bool
 
+	// configFile is the run's config file, which a background refresh it
+	// starts reads.
+	configFile string
+	// procs replaces the host's process table in tests.
+	procs *processes
+
 	// relayStep and buildStep replace runVMs's two boot steps in tests.
 	relayStep, buildStep func() (stopper, error)
 }
@@ -86,7 +96,8 @@ func (d *Driver) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 	if err := d.Preflight(req); err != nil {
 		return nil, err
 	}
-	workDir, err := driver.NewWorkDir(req, "qemu-"+start.BuildID)
+	d.configFile = start.ConfigFile
+	workDir, err := d.newWorkDir(req, start)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +225,7 @@ func (d *Driver) resolveBuildVMConfig(
 
 	if image == "" {
 		if isWindowsGuest(req) {
-			chain, vars, err := resolveWindowsBaseImage(cfg.Arch, req)
+			chain, vars, err := resolveWindowsBaseImage(cfg.Arch, req, d.configFile)
 			if err != nil {
 				return nil, err
 			}
@@ -276,9 +287,9 @@ func (d *Driver) resolveBuildVMConfig(
 // the generalized base, or, for a base installed before the generalizing
 // install, that base on its own. A generalized base with no prepared layer is
 // a fixable error. Using a prepared layer runs the freshness rules, which may
-// start a background refresh.
+// start a background refresh, read with configFile.
 func resolveWindowsBaseImage(
-	arch string, req *driver.BuildRequest,
+	arch string, req *driver.BuildRequest, configFile string,
 ) (chain []string, vars string, err error) {
 	ga := goArchOf(arch)
 	base := WindowsImagePath(ga)
@@ -302,17 +313,19 @@ func resolveWindowsBaseImage(
 				"prepared Windows layer is incomplete (%s: %v)", p, err)
 		}
 	}
-	if err := ensureFreshWindowsLayer(l, ga, req, os.Stderr); err != nil {
+	if err := ensureFreshWindowsLayer(l, ga, req, configFile, os.Stderr); err != nil {
 		return nil, "", err
 	}
 	return []string{base, l.Path}, l.VarsFD, nil
 }
 
 // ensureFreshWindowsLayer applies winguest.CheckFreshness and starts a
-// detached re-prepare when one is due, or reports on progress that it did not
-// start; the build continues on l either way.
+// detached re-prepare when one is due, this driver's own image-prepare read
+// with configFile, or reports on progress that it did not start; the build
+// continues on l either way.
 func ensureFreshWindowsLayer(
-	l PreparedLayer, ga string, req *driver.BuildRequest, progress io.Writer,
+	l PreparedLayer, ga string, req *driver.BuildRequest, configFile string,
+	progress io.Writer,
 ) error {
 	now := time.Now()
 	f := winguest.Freshness{PreparedAt: l.PreparedAt, GraceEnd: l.GraceEnd}
@@ -331,14 +344,16 @@ func ensureFreshWindowsLayer(
 		return nil
 	}
 	unlock()
-	logPath := filepath.Join(driver.CacheDir(), "images", "prepare-windows-"+ga+".log")
-	if err := startDetached(logPath, "image", "prepare", "--driver", "qemu",
-		"--os", "windows", "--arch", ga); err != nil {
+	r, err := newRefresh(ga, configFile)
+	if err == nil {
+		err = startRefresh(r)
+	}
+	if err != nil {
 		reportRefreshNotStarted(progress, age, err, ga)
 		return nil
 	}
 	fmt.Fprintf(progress, "[warden] prepared Windows layer is %s old; refreshing "+
-		"it in the background (log: %s)\n", age, logPath)
+		"it in the background (log: %s)\n", age, r.log)
 	return nil
 }
 
@@ -348,11 +363,8 @@ func reportRefreshNotStarted(progress io.Writer, age string, err error, ga strin
 		age, err, prepareFix(ga))
 }
 
-// startDetached and tryHostLock are driver's; tests replace them.
-var (
-	startDetached = driver.StartDetached
-	tryHostLock   = driver.TryHostLock
-)
+// tryHostLock is driver's; tests replace it.
+var tryHostLock = driver.TryHostLock
 
 // configureWindowsBuildVM copies the writable UEFI vars and builds the Windows
 // provisioning seed (FAT image) for the build VM, filling cfg.VarsFD and
@@ -471,7 +483,7 @@ func targetArch(req *driver.BuildRequest) string {
 }
 
 // rebuildDirectBoot is the one-time rebuild of the direct-boot initramfs.
-const rebuildDirectBoot = "tools/build-vm/build-initramfs.sh"
+const rebuildDirectBoot = "make assets in buildwarden-driver-qemu"
 
 // directBootStamp describes the direct-boot initramfs's link-channel stamp,
 // with Path empty when the assets are not found.
@@ -499,18 +511,20 @@ func (d *Driver) resolveBuildAssets() (kernel, initrd string, err error) {
 		return paths[0], paths[1], nil
 	}
 	return "", "", driver.Fixable(
-		"build them from the source tree: "+
-			"tools/relay-vm/build-initramfs.sh && "+
-			"tools/build-vm/build-initramfs.sh, or pass --image <qcow2> "+
-			"(warden image prepare --driver qemu)",
+		assetsFix+", or pass --image <qcow2> (warden image prepare --driver qemu)",
 		"qemu build VM boot assets (kernel + initramfs) not found")
 }
+
+// assetsFix is how the relay VM's and the direct-boot build VM's assets are
+// had.
+const assetsFix = "build them in buildwarden-driver-qemu with make assets, and put " +
+	"them beside warden-driver-qemu"
 
 func (d *Driver) resolveRelayAssets() (kernel, initrd string, err error) {
 	paths, ok := relayvm.Find(relayvm.QEMURelay)
 	if !ok {
 		return "", "", driver.Fixable(
-			"build them from the source tree: tools/relay-vm/build-initramfs.sh",
+			assetsFix,
 			"qemu relay VM assets (kernel + initramfs) not found")
 	}
 	return paths[0], paths[1], nil

@@ -89,7 +89,7 @@ func TestResolveWindowsBaseImage(t *testing.T) {
 	req := &driver.BuildRequest{}
 	ga := "arm64"
 
-	if _, _, err := resolveWindowsBaseImage("aarch64", req); err == nil ||
+	if _, _, err := resolveWindowsBaseImage("aarch64", req, ""); err == nil ||
 		!strings.Contains(err.Error(), "no prepared Windows base image") {
 		t.Fatalf("no base: err = %v", err)
 	}
@@ -97,14 +97,14 @@ func TestResolveWindowsBaseImage(t *testing.T) {
 	// A base installed before the generalizing install boots on its own.
 	base := WindowsImagePath(ga)
 	writeFile(t, base, "base")
-	chain, vars, err := resolveWindowsBaseImage("aarch64", req)
+	chain, vars, err := resolveWindowsBaseImage("aarch64", req, "")
 	if err != nil || len(chain) != 1 || chain[0] != base || vars != windowsVarsPath(ga) {
 		t.Fatalf("legacy base: %q %q %v", chain, vars, err)
 	}
 
 	// A generalized base must be prepared first.
 	writeFile(t, generalizedMarker(ga), "")
-	if _, _, err := resolveWindowsBaseImage("aarch64", req); err == nil ||
+	if _, _, err := resolveWindowsBaseImage("aarch64", req, ""); err == nil ||
 		!strings.Contains(err.Error(), "has not been prepared") {
 		t.Fatalf("unprepared generalized base: err = %v", err)
 	}
@@ -132,7 +132,7 @@ func TestResolveWindowsBaseImagePrepared(t *testing.T) {
 	if err := savePreparedManifest(ga, m); err != nil {
 		t.Fatal(err)
 	}
-	chain, vars, err := resolveWindowsBaseImage("aarch64", req)
+	chain, vars, err := resolveWindowsBaseImage("aarch64", req, "")
 	if err != nil || len(chain) != 2 || chain[0] != base || chain[1] != layer ||
 		vars != layerVars {
 		t.Fatalf("prepared: %q %q %v", chain, vars, err)
@@ -143,7 +143,7 @@ func TestResolveWindowsBaseImagePrepared(t *testing.T) {
 	if err := savePreparedManifest(ga, m); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := resolveWindowsBaseImage("aarch64", req); err == nil ||
+	if _, _, err := resolveWindowsBaseImage("aarch64", req, ""); err == nil ||
 		!strings.Contains(err.Error(), "evaluation grace ends") {
 		t.Fatalf("low grace: err = %v", err)
 	}

@@ -135,10 +135,13 @@ serial console:
 A relative socket path in either is relative to the directory `warden` runs
 in, which the driver shares: the driver makes it absolute against that
 directory before it reaches QEMU, which runs in the build's work directory.
-That absolute path must fit a unix socket path, 104 bytes on macOS and 108 on
-Linux, and hold no comma, which QEMU reads as the start of its options. A path
-that does not fit stops the build with QEMU's own error (`UNIX socket path
-'...' is too long`, or an option it cannot parse): give a shorter absolute
+That absolute path must fit a unix socket path, at most 103 bytes on macOS and
+107 on Linux, and hold no comma, which QEMU reads as the start of its options.
+QEMU refuses a path that does not fit and the build VM never starts, but the
+driver does not notice: QEMU's error (`UNIX socket path '...' is too long`, or
+an option it cannot parse) is shown only when `warden` runs with `-v`
+(`--verbose`), and otherwise nothing is printed and the build waits until
+`--timeout` expires or it is interrupted (Ctrl-C). Give a shorter absolute
 path, such as one under `/tmp`.
 
 ## Cleaning up

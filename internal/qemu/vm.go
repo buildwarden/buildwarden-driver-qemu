@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -19,53 +18,65 @@ type vmProcess struct {
 	name string
 }
 
-// socketName is the stream socket between the relay VM and the build VM, in
-// the build's work directory. Both QEMUs run in the work directory and name
-// the socket relative to it: a unix socket's path is limited (104 bytes on
-// macOS, 108 on Linux), and a long temporary root makes the work directory's
-// absolute path longer than that, where QEMU then never listens.
-const socketName = "vlan.sock"
+// linkFD is the descriptor each QEMU has its end of the build's link at: the
+// first of ExtraFiles.
+const linkFD = 3
+
+// linkNetdev is a QEMU's NIC backend on its end of the build's link (newLink),
+// inherited at linkFD: a connected stream socket, so neither QEMU listens and
+// the link has no name anything else could connect to.
+func linkNetdev(id string) string {
+	return fmt.Sprintf("stream,id=%s,server=off,addr.type=fd,addr.str=%d", id, linkFD)
+}
 
 // qemuCommand is a QEMU of the build: it runs in the work directory, in its
-// own process group, and names the work directory by its pid file, so that
-// its command line names the work directory from its start whatever else it
+// own process group, inherits its end of the build's link at linkFD and
+// nothing else, and names the work directory by its pid file, so that its
+// command line names the work directory from its start whatever else it
 // boots from (reap finds the build's QEMUs by it).
-func (d *Driver) qemuCommand(binary, name, workDir string, args []string) *exec.Cmd {
+func (d *Driver) qemuCommand(binary, name, workDir string, end *os.File,
+	args []string) *exec.Cmd {
 	args = append(args, "-pidfile", filepath.Join(workDir, name+".pid"))
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = workDir
 	cmd.Stdout = d.vmOutput()
 	cmd.Stderr = d.vmOutput()
+	cmd.ExtraFiles = []*os.File{end}
 	cmd.SysProcAttr = procGroupAttr()
 	return cmd
 }
 
-func (d *Driver) startRelayVM(
-	kernelPath, initrdPath, workDir string, claimPort int, claimToken string,
-) (*vmProcess, error) {
-	cmd := d.relayVMCommand(kernelPath, initrdPath, workDir, claimPort, claimToken)
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("starting relay QEMU: %w", err)
+// startQEMU starts cmd and then closes the end of the link it handed over,
+// so that the QEMU alone holds it.
+func startQEMU(cmd *exec.Cmd, name string) (*vmProcess, error) {
+	err := cmd.Start()
+	for _, f := range cmd.ExtraFiles {
+		_ = f.Close()
 	}
-	return &vmProcess{cmd: cmd, name: "relay"}, nil
+	if err != nil {
+		return nil, fmt.Errorf("starting %s QEMU: %w", name, err)
+	}
+	return &vmProcess{cmd: cmd, name: name}, nil
 }
 
-// relayVMCommand is the relay VM's QEMU: the server end of the build's
-// stream socket, and user networking as its upstream.
-func (d *Driver) relayVMCommand(
-	kernelPath, initrdPath, workDir string, claimPort int, claimToken string,
-) *exec.Cmd {
+func (d *Driver) startRelayVM(relay relayBoot, claimPort int) (*vmProcess, error) {
+	return startQEMU(d.relayVMCommand(relay, claimPort), "relay")
+}
+
+// relayVMCommand is the relay VM's QEMU: the relay's end of the build's link,
+// and user networking as its upstream.
+func (d *Driver) relayVMCommand(relay relayBoot, claimPort int) *exec.Cmd {
 	arch := hostQEMUArch()
 	accel := d.detectAccel()
 	binary := d.qemuBinary(arch)
 
-	buildNet := "stream,id=buildnet,server=on,addr.type=unix,addr.path=" + socketName
+	buildNet := linkNetdev("buildnet")
 	// User networking is the relay's upstream; the claim port is forwarded
 	// to host loopback only.
 	userNet := fmt.Sprintf(
 		"user,id=usernet,restrict=off,hostfwd=tcp:127.0.0.1:%d-:%d",
 		claimPort, relaycfg.DefaultPort)
-	cmdline := consoleArg(arch) + " warden.net=dhcp warden.claim_token=" + claimToken
+	cmdline := consoleArg(arch) + " warden.net=dhcp warden.claim_token=" + relay.token
 
 	args := []string{
 		"-machine", fmt.Sprintf("virt,accel=%s", accel),
@@ -76,8 +87,8 @@ func (d *Driver) relayVMCommand(
 		"-display", "none",
 		"-chardev", "stdio,id=ser0",
 		"-serial", "chardev:ser0",
-		"-kernel", kernelPath,
-		"-initrd", initrdPath,
+		"-kernel", relay.kernel,
+		"-initrd", relay.initrd,
 		"-append", cmdline,
 		"-device", "virtio-net-pci,netdev=buildnet",
 		"-netdev", buildNet,
@@ -85,7 +96,7 @@ func (d *Driver) relayVMCommand(
 		"-netdev", userNet,
 		"-device", "virtio-rng-pci",
 	}
-	return d.qemuCommand(binary, "relay", workDir, args)
+	return d.qemuCommand(binary, "relay", relay.workDir, relay.relayEnd, args)
 }
 
 // buildVMConfig holds parameters for the build VM.
@@ -120,24 +131,21 @@ type buildVMConfig struct {
 	SeedDir    string
 }
 
-func (d *Driver) startBuildVM(cfg *buildVMConfig, workDir string) (*vmProcess, error) {
-	cmd, err := d.buildVMCommand(cfg, workDir)
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("starting build QEMU: %w", err)
-	}
-	return &vmProcess{cmd: cmd, name: "build"}, nil
+func (d *Driver) startBuildVM(cfg *buildVMConfig, workDir string,
+	end *os.File) (*vmProcess, error) {
+	return startQEMU(d.buildVMCommand(cfg, workDir, end), "build")
 }
 
-// buildVMCommand is the build VM's QEMU: its one network is the client end
-// of the stream socket the relay VM serves.
-func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string) (*exec.Cmd, error) {
+// buildVMCommand is the build VM's QEMU: its one network is the build's end
+// of the link, whose other end the relay VM's QEMU alone holds. Its devices
+// are its disks, its seed, that NIC and an entropy source from QEMU's own:
+// no display, monitor or host socket (docs/driver.md, "The build link").
+func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string,
+	end *os.File) *exec.Cmd {
 	accel := d.detectAccel()
 	binary := d.qemuBinary(cfg.Arch)
 
-	relayNet := "stream,id=relaynet,addr.type=unix,addr.path=" + socketName
+	relayNet := linkNetdev("relaynet")
 
 	args := []string{
 		"-machine", fmt.Sprintf("virt,accel=%s", accel),
@@ -208,46 +216,7 @@ func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string) (*exec.Cmd, 
 		"-device", "virtio-rng-pci",
 	)
 
-	// Debug knobs (build VM only): attach a loopback VNC / HMP monitor to
-	// observe the guest — Windows guests write nothing to serial, so this is
-	// the only way to see the warden-io / networking phase.
-	// A path in either is the driver's working directory's, not the work
-	// directory's, which QEMU runs in: a relative one is made absolute. One
-	// too long for a unix socket, or with a comma, is QEMU's to refuse, as
-	// docs/driver.md says.
-	if vnc := os.Getenv("WARDEN_QEMU_BUILD_VNC"); vnc != "" {
-		vnc, err := absVNC(vnc)
-		if err != nil {
-			return nil, fmt.Errorf("WARDEN_QEMU_BUILD_VNC: %w", err)
-		}
-		args = append(args, "-vnc", vnc)
-	}
-	if mon := os.Getenv("WARDEN_QEMU_BUILD_MONITOR"); mon != "" {
-		mon, err := filepath.Abs(mon)
-		if err != nil {
-			return nil, fmt.Errorf("WARDEN_QEMU_BUILD_MONITOR: %w", err)
-		}
-		args = append(args, "-monitor", "unix:"+mon+",server,nowait")
-	}
-	return d.qemuCommand(binary, "build", workDir, args), nil
-}
-
-// absVNC makes the path of a unix: VNC display absolute, leaving its options
-// and any other display as they are.
-func absVNC(vnc string) (string, error) {
-	rest, ok := strings.CutPrefix(vnc, "unix:")
-	if !ok {
-		return vnc, nil
-	}
-	path, opts, _ := strings.Cut(rest, ",")
-	path, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	if opts != "" {
-		path += "," + opts
-	}
-	return "unix:" + path, nil
+	return d.qemuCommand(binary, "build", workDir, end, args)
 }
 
 func (p *vmProcess) stop() {

@@ -4,58 +4,59 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// maxSocketPath is the longest unix socket path every host the driver runs
-// on takes: macOS's sun_path holds 104 bytes with its terminating NUL,
-// Linux's 108.
-const maxSocketPath = 103
-
-// Both QEMUs run in the work directory and reach their stream socket by a
-// path short enough for a unix socket however long the temporary root is,
-// and each command line names the work directory from its start, which reap
-// finds the build's QEMUs by: the relay, a direct-boot build VM, whose
-// kernel and initramfs are outside the work directory, and a disk build VM.
-func TestQEMUsShareTheSocketInTheWorkDir(t *testing.T) {
+// Both QEMUs run in the work directory, take their end of the build's link
+// by descriptor and inherit that end alone, and name no socket path; each
+// command line names the work directory from its start, which reap finds the
+// build's QEMUs by: the relay, a direct-boot build VM, whose kernel and
+// initramfs are outside the work directory, and a disk build VM.
+func TestQEMUsTakeTheirEndOfTheLink(t *testing.T) {
 	root := filepath.Join(t.TempDir(), strings.Repeat("r", 120))
 	workDir := filepath.Join(root, workDirPrefix(reapID)+"1234")
 	d := &Driver{Accel: "tcg", QEMUBinary: "qemu-system-test"}
+	relayEnd, buildEnd := os.NewFile(100, "relay link"), os.NewFile(101, "build link")
 
-	direct, err := d.buildVMCommand(&buildVMConfig{Arch: "aarch64", CPUs: 1,
-		MemoryMB: 512, Kernel: "/assets/build-vm-vmlinuz",
-		Initrd: "/assets/build-vm-initramfs.cpio.gz"}, workDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	disk, err := d.buildVMCommand(&buildVMConfig{Arch: "aarch64", CPUs: 1,
-		MemoryMB: 512, DiskImage: filepath.Join(workDir, "build-overlay.qcow2")},
-		workDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
 		name string
 		cmd  *exec.Cmd
+		end  *os.File
 	}{
-		{"relay", d.relayVMCommand("/assets/relay-vm-vmlinuz",
-			filepath.Join(workDir, "relay-initrd"), workDir, 40000, "token")},
-		{"direct-boot build", direct},
-		{"disk build", disk},
+		{"relay", d.relayVMCommand(relayBoot{kernel: "/assets/relay-vm-vmlinuz",
+			initrd: filepath.Join(workDir, "relay-initrd"), workDir: workDir,
+			token: "token", relayEnd: relayEnd, buildEnd: buildEnd}, 40000), relayEnd},
+		{"direct-boot build", d.buildVMCommand(&buildVMConfig{Arch: "aarch64", CPUs: 1,
+			MemoryMB: 512, Kernel: "/assets/build-vm-vmlinuz",
+			Initrd: "/assets/build-vm-initramfs.cpio.gz"}, workDir, buildEnd), buildEnd},
+		{"disk build", d.buildVMCommand(&buildVMConfig{Arch: "aarch64", CPUs: 1,
+			MemoryMB: 512, DiskImage: filepath.Join(workDir, "build-overlay.qcow2")},
+			workDir, buildEnd), buildEnd},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.cmd.Dir != workDir {
 				t.Errorf("runs in %q, want the work directory %q", tc.cmd.Dir, workDir)
 			}
-			socket := streamSocket(t, tc.cmd.Args)
-			if len(socket) > maxSocketPath {
-				t.Errorf("socket path %q is %d bytes, longer than a unix socket takes",
-					socket, len(socket))
+			if !slices.Equal(tc.cmd.ExtraFiles, []*os.File{tc.end}) {
+				t.Errorf("inherits %v, want its own end %v alone", tc.cmd.ExtraFiles, tc.end)
 			}
-			if got, want := filepath.Join(tc.cmd.Dir, socket),
-				filepath.Join(workDir, "vlan.sock"); got != want {
-				t.Errorf("socket at %q, want %q", got, want)
+			var stream []string
+			for i, a := range tc.cmd.Args {
+				if a == "-netdev" && strings.HasPrefix(tc.cmd.Args[i+1], "stream,") {
+					stream = append(stream, tc.cmd.Args[i+1])
+				}
+				if strings.Contains(a, "addr.path=") || strings.Contains(a, "vlan.sock") ||
+					strings.Contains(a, "unix:") {
+					t.Errorf("argument %q names a socket path", a)
+				}
+			}
+			want := []string{"stream,id=" + map[bool]string{true: "buildnet",
+				false: "relaynet"}[tc.name == "relay"] +
+				",server=off,addr.type=fd,addr.str=3"}
+			if !slices.Equal(stream, want) {
+				t.Errorf("stream netdevs %q, want %q", stream, want)
 			}
 			if !namesWorkDir(tc.cmd.Args[1:], root, reapID) {
 				t.Errorf("command line %q does not name the work directory", tc.cmd.Args)
@@ -64,76 +65,100 @@ func TestQEMUsShareTheSocketInTheWorkDir(t *testing.T) {
 	}
 }
 
-// streamSocket is the path of the one stream netdev's unix socket in args.
-func streamSocket(t *testing.T, args []string) string {
-	t.Helper()
-	var paths []string
-	for i, a := range args {
-		if a != "-netdev" || i+1 == len(args) || !strings.HasPrefix(args[i+1], "stream,") {
-			continue
-		}
-		for _, opt := range strings.Split(args[i+1], ",") {
-			if p, ok := strings.CutPrefix(opt, "addr.path="); ok {
-				paths = append(paths, p)
-			}
+// deviceFlags are the QEMU options that give a VM a device, a host endpoint
+// or something to boot.
+var deviceFlags = []string{"-device", "-drive", "-netdev", "-chardev", "-serial",
+	"-display", "-vnc", "-monitor", "-qmp", "-virtfs", "-fsdev", "-usb", "-parallel",
+	"-spice", "-gdb", "-bios", "-kernel", "-initrd", "-nodefaults", "-nic", "-net"}
+
+// devices are the device options of a QEMU command line, in order: each
+// flag with its value, but -nodefaults, which has none.
+func devices(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "-nodefaults":
+			out = append(out, args[i])
+		case slices.Contains(deviceFlags, args[i]) && i+1 < len(args):
+			out = append(out, args[i]+" "+args[i+1])
+			i++
 		}
 	}
-	if len(paths) != 1 {
-		t.Fatalf("stream socket paths %q in %q, want one", paths, args)
-	}
-	return paths[0]
+	return out
 }
 
-// The debug knobs' relative paths are the driver's working directory's, as
-// they were when QEMU ran there, not the work directory's QEMU runs in: a
-// unix: VNC display, with its options kept, and the monitor's socket. Any
-// other VNC display reaches QEMU as given.
-func TestDebugKnobPathsStayTheDrivers(t *testing.T) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	workDir := filepath.Join(t.TempDir(), workDirPrefix(reapID)+"1234")
+// The build VM's devices are its disks, its seed, its one NIC (the build's
+// end of the link) and virtio-rng, in each configuration, with no display,
+// monitor, shared directory or host socket: the class rests on it
+// (docs/driver.md, "The build link"). WARDEN_QEMU_BUILD_VNC and
+// WARDEN_QEMU_BUILD_MONITOR, which Preflight refuses, are not read here.
+func TestBuildVMDeviceSet(t *testing.T) {
+	t.Setenv("WARDEN_QEMU_BUILD_VNC", "127.0.0.1:1")
+	t.Setenv("WARDEN_QEMU_BUILD_MONITOR", "monitor.sock")
 	d := &Driver{Accel: "tcg", QEMUBinary: "qemu-system-test"}
-	cfg := &buildVMConfig{Arch: "aarch64", CPUs: 1, MemoryMB: 512,
-		Kernel: "/assets/build-vm-vmlinuz", Initrd: "/assets/build-vm-initramfs.cpio.gz"}
-
+	workDir := filepath.Join(t.TempDir(), workDirPrefix(reapID)+"1234")
+	overlay := filepath.Join(workDir, "build-overlay.qcow2")
+	common := []string{"-nodefaults", "-display none", "-chardev stdio,id=ser0",
+		"-serial chardev:ser0"}
+	tail := []string{"-device virtio-net-pci,netdev=relaynet",
+		"-netdev stream,id=relaynet,server=off,addr.type=fd,addr.str=3",
+		"-device virtio-rng-pci"}
+	efi := efiCodePath("aarch64")
 	for _, tc := range []struct {
-		vnc, wantVNC string
+		name string
+		cfg  buildVMConfig
+		want []string
 	}{
-		{"unix:vnc.sock", "unix:" + filepath.Join(cwd, "vnc.sock")},
-		{"unix:debug/vnc.sock,lossy=on", "unix:" + filepath.Join(cwd, "debug", "vnc.sock") + ",lossy=on"},
-		{"127.0.0.1:1", "127.0.0.1:1"},
+		{"direct boot", buildVMConfig{Kernel: "/a/build-vm-vmlinuz",
+			Initrd: "/a/build-vm-initramfs.cpio.gz"},
+			[]string{"-kernel /a/build-vm-vmlinuz", "-initrd /a/build-vm-initramfs.cpio.gz"}},
+		{"linux disk", buildVMConfig{DiskImage: overlay,
+			SeedISO: filepath.Join(workDir, "seed.iso")},
+			[]string{"-drive file=" + overlay + ",format=qcow2,if=virtio", "-bios " + efi,
+				"-drive file=" + filepath.Join(workDir, "seed.iso") +
+					",format=raw,if=none,id=cidata,media=cdrom,readonly=on",
+				"-device virtio-blk-pci,drive=cidata"}},
+		{"windows disk", buildVMConfig{DiskImage: overlay, Windows: true,
+			VarsFD:  filepath.Join(workDir, "build-vars.fd"),
+			SeedISO: filepath.Join(workDir, "seed.img")},
+			[]string{"-device ramfb",
+				"-drive if=pflash,format=raw,readonly=on,file=" + efi,
+				"-drive if=pflash,format=raw,file=" + filepath.Join(workDir, "build-vars.fd"),
+				"-device qemu-xhci,id=xhci", "-device usb-kbd,bus=xhci.0",
+				"-device usb-tablet,bus=xhci.0",
+				"-drive if=none,id=osdisk,file=" + overlay + ",format=qcow2",
+				"-device nvme,drive=osdisk,serial=wardenwin,bootindex=0",
+				"-drive if=none,id=seed,format=raw,file=" + filepath.Join(workDir, "seed.img"),
+				"-device nvme,drive=seed,serial=wardenseed"}},
 	} {
-		t.Run(tc.vnc, func(t *testing.T) {
-			t.Setenv("WARDEN_QEMU_BUILD_VNC", tc.vnc)
-			t.Setenv("WARDEN_QEMU_BUILD_MONITOR", "monitor.sock")
-			cmd, err := d.buildVMCommand(cfg, workDir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := argAfter(t, cmd.Args, "-vnc"); got != tc.wantVNC {
-				t.Errorf("-vnc %q, want %q", got, tc.wantVNC)
-			}
-			wantMon := "unix:" + filepath.Join(cwd, "monitor.sock") + ",server,nowait"
-			if got := argAfter(t, cmd.Args, "-monitor"); got != wantMon {
-				t.Errorf("-monitor %q, want %q", got, wantMon)
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := tc.cfg
+			cfg.Arch, cfg.CPUs, cfg.MemoryMB = "aarch64", 1, 512
+			cmd := d.buildVMCommand(&cfg, workDir, os.NewFile(101, "build link"))
+			want := append(append(append([]string{}, common...), tc.want...), tail...)
+			if got := devices(cmd.Args[1:]); !slices.Equal(got, want) {
+				t.Errorf("devices\n%s\nwant\n%s", strings.Join(got, "\n"),
+					strings.Join(want, "\n"))
 			}
 		})
 	}
 }
 
-// argAfter is the value of the one flag in args.
-func argAfter(t *testing.T, args []string, flag string) string {
-	t.Helper()
-	var values []string
-	for i, a := range args {
-		if a == flag && i+1 < len(args) {
-			values = append(values, args[i+1])
-		}
+// The relay VM's devices are its NIC on the relay's end of the link, its
+// user-network NIC, whose only host port is the claim port on loopback, and
+// virtio-rng.
+func TestRelayVMDeviceSet(t *testing.T) {
+	d := &Driver{Accel: "tcg", QEMUBinary: "qemu-system-test"}
+	cmd := d.relayVMCommand(relayBoot{kernel: "/a/k", initrd: "/w/i", workDir: "/w",
+		token: "t", relayEnd: os.NewFile(100, "relay link")}, 40000)
+	want := []string{"-nodefaults", "-display none", "-chardev stdio,id=ser0",
+		"-serial chardev:ser0", "-kernel /a/k", "-initrd /w/i",
+		"-device virtio-net-pci,netdev=buildnet",
+		"-netdev stream,id=buildnet,server=off,addr.type=fd,addr.str=3",
+		"-device virtio-net-pci,netdev=usernet",
+		"-netdev user,id=usernet,restrict=off,hostfwd=tcp:127.0.0.1:40000-:8301",
+		"-device virtio-rng-pci"}
+	if got := devices(cmd.Args[1:]); !slices.Equal(got, want) {
+		t.Errorf("devices\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if len(values) != 1 {
-		t.Fatalf("%s values %q in %q, want one", flag, values, args)
-	}
-	return values[0]
 }

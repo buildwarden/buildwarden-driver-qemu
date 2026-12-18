@@ -139,11 +139,17 @@ func vmSettings(vm *driver.StartVM) (sharedVM, error) {
 	return out, nil
 }
 
-// doctorCommand is doctor: the build link, its source and the launcher
-// stamp; then the qemu binaries and the relay VM's assets (Preflight), whose
-// refusal is the command's error; then the relay's resolvers. warden prints
-// ok after it when nothing blocks.
+// doctorCommand is doctor: on Windows the host's refusal (hostRefusal),
+// which is the command's error; else the build link, its source and the
+// launcher stamp; then the qemu binaries and the relay VM's assets
+// (Preflight), whose refusal is the command's error; then the relay's
+// resolvers. warden prints ok after it when nothing blocks. Every
+// configuration is by construction, so it has no part to check and needs no
+// privilege (docs/driver.md, "The build link").
 func doctorCommand(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
+	if err := hostRefusal(runtime.GOOS); err != nil {
+		return false, err
+	}
 	vm, err := vmSettings(req.VM)
 	if err != nil {
 		return false, err

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/buildwarden/buildwarden/driver"
@@ -28,20 +29,20 @@ import (
 // upstream: qemu's default, which the driver does not override.
 const UserNetCIDR = "10.0.2.0/24"
 
-// Driver is the qemu driver, with QEMU as the virtualization backend.
-// Works on all host platforms (macOS, Linux, Windows) with optional hardware
-// acceleration (HVF on macOS, KVM on Linux, WHPX on Windows).
+// Driver is the qemu driver, with QEMU as the virtualization backend, on
+// macOS and Linux hosts with optional hardware acceleration (HVF on macOS,
+// KVM on Linux). It refuses a Windows host (hostRefusal).
 //
 // Architecture (same two-VM topology as vz):
 //
 //	Host (orchestrator)
-//	├── Prepares shared volume (via virtio-9p or virtiofsd)
+//	├── Makes the build's link: an unnamed socket pair (newLink)
 //	├── Starts Relay VM (Alpine, kernel+initrd, direct boot)
-//	│   ├── Interface: socket → Build VM (isolated)
+//	│   ├── Interface: its end of the pair → Build VM (isolated)
 //	│   └── Interface: user-net → internet (upstream requests)
-//	├── Starts Build VM (target OS, disk image)
-//	│   └── Interface: socket → Relay VM (sole network path)
-//	└── Waits for build completion via heartbeat
+//	├── Starts Build VM (target OS, disk image or direct boot)
+//	│   └── Interface: its end of the pair → Relay VM (sole network path)
+//	└── Waits for warden's stop
 type Driver struct {
 	// Accel is the QEMU acceleration backend ("hvf", "kvm", "whpx", "tcg").
 	// Empty string means auto-detect.
@@ -73,9 +74,20 @@ func (d *Driver) status(msg string) {
 }
 
 // Preflight is the qemu driver's probe, and the checks its Run makes before
-// it creates anything: the qemu binaries, a build link no host interface
-// holds, and the relay's resolvers, which replace req.DNS.
+// it creates anything: a host it runs builds on, no debug knob that reaches
+// into the build VM, the build's image file on the host and its chain
+// (hostImage), the qemu binaries, a build link no host interface holds, and
+// the relay's resolvers, which replace req.DNS.
 func (d *Driver) Preflight(req *driver.BuildRequest) error {
+	if err := hostRefusal(runtime.GOOS); err != nil {
+		return err
+	}
+	if err := knobRefusal(os.Getenv); err != nil {
+		return err
+	}
+	if _, err := hostImage(req); err != nil {
+		return err
+	}
 	if err := d.checkPrereqs(); err != nil {
 		return err
 	}
@@ -122,19 +134,31 @@ func (d *Driver) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 		return kept, fmt.Errorf("describing build environment: %w", err)
 	}
 
+	// The link is made last, once no other child is started before the
+	// QEMUs, and each end is closed once its QEMU has it (startQEMU); these
+	// closes are for a QEMU that never started.
+	relayEnd, buildEnd, err := newLink()
+	if err != nil {
+		return kept, err
+	}
+	defer relayEnd.Close()
+	defer buildEnd.Close()
 	relay := relayBoot{env: env, kernel: kernelPath, initrd: initrdPath,
-		workDir: workDir, token: start.ClaimToken, guestOS: start.GuestOS}
+		workDir: workDir, token: start.ClaimToken, guestOS: start.GuestOS,
+		relayEnd: relayEnd, buildEnd: buildEnd}
 	return kept, d.runVMs(ctx, host, req, relay, buildCfg)
 }
 
 // stopper is a started VM.
 type stopper interface{ stop() }
 
-// relayBoot is what the relay VM boots with and reports.
+// relayBoot is what the relay VM boots with and reports, and the two ends of
+// the build's link, the relay's and the build VM's.
 type relayBoot struct {
 	env                     *relaycfg.Environment
 	kernel, initrd, workDir string
 	token, guestOS          string
+	relayEnd, buildEnd      *os.File
 }
 
 // runVMs boots the relay VM and reports it, and only once warden has claimed
@@ -146,7 +170,9 @@ func (d *Driver) runVMs(ctx context.Context, host driver.Host, req *driver.Build
 	relayStep := func() (stopper, error) {
 		return d.startAndClaimRelay(ctx, host, req, relay)
 	}
-	buildStep := func() (stopper, error) { return d.startBuildVM(buildCfg, relay.workDir) }
+	buildStep := func() (stopper, error) {
+		return d.startBuildVM(buildCfg, relay.workDir, relay.buildEnd)
+	}
 	if d.relayStep != nil {
 		relayStep = d.relayStep
 	}
@@ -187,8 +213,7 @@ func (d *Driver) startAndClaimRelay(ctx context.Context, host driver.Host,
 	}
 
 	d.status("starting relay...")
-	relayProc, err := d.startRelayVM(
-		relay.kernel, relay.initrd, relay.workDir, claimPort, relay.token)
+	relayProc, err := d.startRelayVM(relay, claimPort)
 	if err != nil {
 		return nil, fmt.Errorf("starting relay VM: %w", err)
 	}
@@ -219,8 +244,13 @@ func (d *Driver) resolveBuildVMConfig(
 		MemoryMB: driver.OrDefault(req.MemoryMB, 4096),
 	}
 
-	image := linuxguest.RequestImage(req)
-
+	image, err := hostImage(req)
+	if err != nil {
+		return nil, err
+	}
+	if image == "" {
+		image = linuxguest.RequestImage(req)
+	}
 	if image == "" {
 		if isWindowsGuest(req) {
 			chain, vars, err := resolveWindowsBaseImage(cfg.Arch, req, d.configFile)
@@ -248,11 +278,8 @@ func (d *Driver) resolveBuildVMConfig(
 	cfg.BaseImage = image
 
 	overlay := filepath.Join(workDir, "build-overlay.qcow2")
-	cmd := exec.Command("qemu-img", "create",
-		"-f", "qcow2", "-b", image, "-F", "qcow2", overlay)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf(
-			"creating overlay: %s: %w", string(out), err)
+	if err := createOverlay(image, overlay); err != nil {
+		return nil, err
 	}
 	cfg.DiskImage = overlay
 
@@ -266,18 +293,37 @@ func (d *Driver) resolveBuildVMConfig(
 		return cfg, nil
 	}
 
-	seedDir, err := linuxguest.Seed(workDir, goArchOf(cfg.Arch), linuxguest.PowerOff,
-		req.Link())
+	cfg.SeedDir, cfg.SeedISO, err = linuxSeed(workDir, goArchOf(cfg.Arch), req.Link())
 	if err != nil {
-		return nil, fmt.Errorf("generating cloud-init: %w", err)
+		return nil, err
 	}
-	cfg.SeedDir = seedDir
-	seedISO := filepath.Join(workDir, "seed.iso")
-	if err := linuxguest.GenerateSeedISO(seedDir, seedISO, "CIDATA"); err != nil {
-		return nil, fmt.Errorf("generating seed ISO: %w", err)
-	}
-	cfg.SeedISO = seedISO
 	return cfg, nil
+}
+
+// createOverlay makes the build's qcow2 overlay over base, which QEMU opens
+// here for the first time, its chain already judged; tests replace it.
+var createOverlay = func(base, overlay string) error {
+	cmd := exec.Command("qemu-img", "create",
+		"-f", "qcow2", "-b", base, "-F", "qcow2", overlay)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("creating overlay: %s: %w", string(out), err)
+	}
+	return nil
+}
+
+// linuxSeed writes a Linux build's cloud-init seed directory and its CIDATA
+// ISO in workDir; tests replace it.
+var linuxSeed = func(workDir, goarch string, link buildlink.Link) (dir, iso string,
+	err error) {
+	dir, err = linuxguest.Seed(workDir, goarch, linuxguest.PowerOff, link)
+	if err != nil {
+		return "", "", fmt.Errorf("generating cloud-init: %w", err)
+	}
+	iso = filepath.Join(workDir, "seed.iso")
+	if err := linuxguest.GenerateSeedISO(dir, iso, "CIDATA"); err != nil {
+		return "", "", fmt.Errorf("generating seed ISO: %w", err)
+	}
+	return dir, iso, nil
 }
 
 // resolveWindowsBaseImage returns the disk chain a Windows build boots from,
@@ -551,4 +597,48 @@ func Preflight() error {
 	}
 	_, _, err := d.resolveRelayAssets()
 	return err
+}
+
+// hostRefusal refuses a host the driver cannot keep the build link on:
+// Windows, where no child can inherit a socket, so the link would have to be
+// a named one another process could reach first.
+func hostRefusal(goos string) error {
+	if goos != "windows" {
+		return nil
+	}
+	return driver.Fixable("use the hyperv driver on Windows (--driver hyperv)",
+		"the qemu driver runs builds on macOS and Linux only: on Windows it cannot "+
+			"give the build VM its link to the relay as an inherited socket")
+}
+
+// The debug knobs the driver refuses, and what each reaches the build VM
+// with.
+var knobs = []struct{ name, what string }{
+	{"WARDEN_QEMU_BUILD_VNC", "a VNC display"},
+	{"WARDEN_QEMU_BUILD_MONITOR", "a QEMU monitor"},
+}
+
+// knobRefusal refuses a build while either debug knob is set and not empty:
+// each would be a host endpoint acting on the build VM, which any process of
+// the user can reach.
+func knobRefusal(getenv func(string) string) error {
+	var names, whats []string
+	for _, k := range knobs {
+		if getenv(k.name) != "" {
+			names = append(names, k.name)
+			whats = append(whats, k.what)
+		}
+	}
+	switch len(names) {
+	case 0:
+		return nil
+	case 1:
+		return driver.Fixable("unset "+names[0], "%s is set: %s reaches into the "+
+			"build VM from the host, which the build link does not allow", names[0],
+			whats[0])
+	}
+	both := strings.Join(names, " and ")
+	return driver.Fixable("unset "+both, "%s are set: %s reach into the build VM "+
+		"from the host, which the build link does not allow", both,
+		strings.Join(whats, " and "))
 }

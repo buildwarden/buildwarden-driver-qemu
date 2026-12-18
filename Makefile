@@ -10,7 +10,7 @@ EXE := $(shell go env GOEXE)
 # The guests run the host's architecture.
 ARCH := $(shell go env GOARCH)
 
-.PHONY: build assets test lint driver-conformance clean
+.PHONY: build assets test lint build-link driver-conformance clean
 
 # dist/warden-driver-qemu and, from the pin, dist/warden and the guest
 # binaries a build stages, all without cgo: the relay and warden-io for
@@ -57,6 +57,26 @@ lint:
 		{ echo "gofmt: not formatted:"; gofmt -l cmd internal tools; exit 1; }
 	go vet ./...
 	golangci-lint run
+
+# The build link's native proof (docs/driver.md, "The build link"):
+# dist/build-link and the static Linux probe it runs in each build, then
+# DRV-83's cases in each configuration and each refusal, with dist/warden and
+# the driver, after make build and make assets, without root. It exits 0
+# when no line fails; make exits 2 on any failure, naming the program's code.
+# BUILD_LINK_OUT is the evidence directory (default
+# dist/build-link-evidence/<UTC time>). It runs on macOS and Linux hosts.
+ifeq ($(shell go env GOHOSTOS),windows)
+build-link:
+	@echo "build-link runs on macOS and Linux hosts (qemu builds); make test and make lint run on any host" >&2
+	@exit 2
+else
+build-link:
+	@mkdir -p dist
+	GOOS=linux GOARCH=$(ARCH) CGO_ENABLED=0 go build -o dist/build-link-probe \
+		./tools/build-link/probe
+	go build -o dist/build-link ./tools/build-link
+	dist/build-link $(if $(BUILD_LINK_OUT),-out $(BUILD_LINK_OUT))
+endif
 
 # The driver contract's conformance suite at the pin, both tiers, against the
 # driver binary DRIVER. The lifecycle tier runs real builds, so it needs a

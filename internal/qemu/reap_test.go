@@ -104,7 +104,7 @@ func deadBuild(t *testing.T, run process) (root, workDir, stateFile string) {
 func qemuArgs(dir string) []string {
 	return []string{"-kernel", "/assets/relay-vm-vmlinuz", "-initrd",
 		filepath.Join(dir, "relay-initrd.cpio.gz"), "-netdev",
-		"stream,id=buildnet,server=on,addr.type=unix,addr.path=vlan.sock",
+		"stream,id=buildnet,server=off,addr.type=fd,addr.str=3",
 		"-pidfile", filepath.Join(dir, "relay.pid")}
 }
 
@@ -147,7 +147,7 @@ func TestReapThreeWayMatch(t *testing.T) {
 			build := process{PID: 5002, Started: "1",
 				Executable: "/opt/homebrew/bin/qemu-system-aarch64",
 				Args: []string{"-kernel", "/assets/build-vm-vmlinuz", "-netdev",
-					"stream,id=relaynet,addr.type=unix,addr.path=vlan.sock",
+					"stream,id=relaynet,server=off,addr.type=fd,addr.str=3",
 					"-pidfile", filepath.Join(workDir, "build.pid")}}
 			// QEMUs that are not this build's: another build's in the same
 			// root, one of this build's ID outside the recorded root, and a

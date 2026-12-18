@@ -104,8 +104,8 @@ func deadBuild(t *testing.T, run process) (root, workDir, stateFile string) {
 func qemuArgs(dir string) []string {
 	return []string{"-kernel", "/assets/relay-vm-vmlinuz", "-initrd",
 		filepath.Join(dir, "relay-initrd.cpio.gz"), "-netdev",
-		"stream,id=buildnet,server=on,addr.type=unix,addr.path=" +
-			filepath.Join(dir, "vlan.sock")}
+		"stream,id=buildnet,server=on,addr.type=unix,addr.path=vlan.sock",
+		"-pidfile", filepath.Join(dir, "relay.pid")}
 }
 
 func asFixable(err error, fe **driver.FixableError) bool {
@@ -146,8 +146,9 @@ func TestReapThreeWayMatch(t *testing.T) {
 				Executable: "/opt/homebrew/bin/qemu-system-aarch64", Args: qemuArgs(workDir)}
 			build := process{PID: 5002, Started: "1",
 				Executable: "/opt/homebrew/bin/qemu-system-aarch64",
-				Args: []string{"-netdev", "stream,id=relaynet,addr.type=unix," +
-					"addr.path=" + filepath.Join(workDir, "vlan.sock")}}
+				Args: []string{"-kernel", "/assets/build-vm-vmlinuz", "-netdev",
+					"stream,id=relaynet,addr.type=unix,addr.path=vlan.sock",
+					"-pidfile", filepath.Join(workDir, "build.pid")}}
 			// QEMUs that are not this build's: another build's in the same
 			// root, one of this build's ID outside the recorded root, and a
 			// process that is not QEMU naming the work directory.

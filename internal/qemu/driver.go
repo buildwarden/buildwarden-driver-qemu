@@ -122,10 +122,8 @@ func (d *Driver) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 		return kept, fmt.Errorf("describing build environment: %w", err)
 	}
 
-	// Socket for the isolated relay<->build network.
-	socketPath := filepath.Join(workDir, "vlan.sock")
 	relay := relayBoot{env: env, kernel: kernelPath, initrd: initrdPath,
-		socket: socketPath, token: start.ClaimToken, guestOS: start.GuestOS}
+		workDir: workDir, token: start.ClaimToken, guestOS: start.GuestOS}
 	return kept, d.runVMs(ctx, host, req, relay, buildCfg)
 }
 
@@ -134,9 +132,9 @@ type stopper interface{ stop() }
 
 // relayBoot is what the relay VM boots with and reports.
 type relayBoot struct {
-	env                    *relaycfg.Environment
-	kernel, initrd, socket string
-	token, guestOS         string
+	env                     *relaycfg.Environment
+	kernel, initrd, workDir string
+	token, guestOS          string
 }
 
 // runVMs boots the relay VM and reports it, and only once warden has claimed
@@ -148,7 +146,7 @@ func (d *Driver) runVMs(ctx context.Context, host driver.Host, req *driver.Build
 	relayStep := func() (stopper, error) {
 		return d.startAndClaimRelay(ctx, host, req, relay)
 	}
-	buildStep := func() (stopper, error) { return d.startBuildVM(buildCfg, relay.socket) }
+	buildStep := func() (stopper, error) { return d.startBuildVM(buildCfg, relay.workDir) }
 	if d.relayStep != nil {
 		relayStep = d.relayStep
 	}
@@ -190,7 +188,7 @@ func (d *Driver) startAndClaimRelay(ctx context.Context, host driver.Host,
 
 	d.status("starting relay...")
 	relayProc, err := d.startRelayVM(
-		relay.kernel, relay.initrd, relay.socket, claimPort, relay.token)
+		relay.kernel, relay.initrd, relay.workDir, claimPort, relay.token)
 	if err != nil {
 		return nil, fmt.Errorf("starting relay VM: %w", err)
 	}

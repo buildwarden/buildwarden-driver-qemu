@@ -149,8 +149,11 @@ run (warden-driver-qemu, one process per build):
         --image with an overlay and a CIDATA seed, or a Windows layer (a due refresh
         starts the detached image-prepare below)
     relay initrd := relay base initramfs + the relay beside the driver, in the work dir
-    start the relay QEMU (own process group), claim it at its loopback-forwarded port
-    start the build QEMU on <work dir>/vlan.sock; started; wait for stop or end of input
+    each QEMU runs in the work dir, in its own process group, with its pid file there
+        (<work dir>/relay.pid, build.pid), and names the stream socket between them
+        as vlan.sock, relative to the work dir: a unix socket path is short
+    start the relay QEMU, serving vlan.sock; claim it at its loopback-forwarded port
+    start the build QEMU on vlan.sock; started; wait for stop or end of input
     stop both QEMUs (SIGTERM, then kill after 5 s); remove the work dir unless kept
 
 reap <build id> (state file):

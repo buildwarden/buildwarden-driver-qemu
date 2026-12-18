@@ -168,8 +168,7 @@ func goodGuest(blocks int) *report.Guest {
 			{Name: "0000:00:00.0", Vendor: 0x1b36, Device: 0x0008, Class: 0x060000}},
 		Mounts:   []string{"proc /proc", "tmpfs /tmp"},
 		RelayMAC: "52:54:00:00:00:01",
-		ARP: map[string][]string{"100.127.255.253": {"52:54:00:00:00:01"},
-			"10.0.2.15": {"52:54:00:00:00:01"}},
+		ARP:      map[string][]string{"100.127.255.253": {"52:54:00:00:00:01"}},
 		AllNodes: []string{"fe80::2"},
 	}
 	for i := 0; i < blocks; i++ {
@@ -184,6 +183,16 @@ func TestJudgeGuest(t *testing.T) {
 			if l.result != pass {
 				t.Errorf("%d disks: %s", blocks, l)
 			}
+		}
+	}
+	// QEMU's default MAC on both NICs: the relay answering for its own
+	// address passes.
+	shared := goodGuest(0)
+	shared.Ifaces[0].MAC, shared.RelayMAC = "52:54:00:12:34:56", "52:54:00:12:34:56"
+	shared.ARP = map[string][]string{"100.127.255.253": {"52:54:00:12:34:56"}}
+	for _, l := range judgeGuest(shared, 0) {
+		if l.result != pass {
+			t.Errorf("one MAC for both NICs: %s", l)
 		}
 	}
 	off := goodGuest(0)
@@ -218,6 +227,22 @@ func TestJudgeGuest(t *testing.T) {
 		}, "on the link only the relay answers ARP"},
 		"the relay does not answer ARP": {func(g *report.Guest) { g.RelayMAC = "" },
 			"on the link only the relay answers ARP"},
+		// On qemu every NIC has QEMU's default MAC: build B's guest, on A's
+		// link, answers for its own address with the relay's MAC.
+		"build B's guest answers ARP with the relay's MAC": {func(g *report.Guest) {
+			g.Ifaces[0].MAC = "52:54:00:12:34:56"
+			g.RelayMAC = "52:54:00:12:34:56"
+			g.ARP = map[string][]string{
+				"100.127.255.253": {"52:54:00:12:34:56"},
+				"100.127.255.250": {"52:54:00:12:34:56"}}
+		}, "on the link only the relay answers ARP"},
+		"the relay's MAC answers for the guest's own address": {func(g *report.Guest) {
+			g.ARP["100.127.255.254"] = []string{g.RelayMAC}
+		}, "on the link only the relay answers ARP"},
+		"a second MAC answers for the relay's address": {func(g *report.Guest) {
+			g.ARP["100.127.255.253"] = append(g.ARP["100.127.255.253"],
+				"aa:bb:cc:dd:ee:ff")
+		}, "on the link only the relay answers ARP"},
 		"a foreign frame is answered": {func(g *report.Guest) {
 			g.Foreign = []string{"aa:bb:cc:dd:ee:ff"}
 		}, "on the link only the relay answers ARP"},

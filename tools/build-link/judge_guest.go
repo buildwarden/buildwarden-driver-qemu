@@ -94,6 +94,11 @@ func judgeMounts(g *report.Guest) []string {
 	return bad
 }
 
+// judgeARP: the relay, and only it, answers ARP for its own address, the
+// gateway, and nothing answers for any other address the sweep asked for.
+// A MAC names no one on qemu, where every NIC takes QEMU's default
+// (52:54:00:12:34:56): the relay's, the guest's and another build's alike.
+// So an answer is judged by the address it is for, whatever its MAC.
 func judgeARP(g *report.Guest) []string {
 	if g.RelayMAC == "" {
 		return []string{"no ARP answer from the relay " + g.Gateway}
@@ -101,8 +106,13 @@ func judgeARP(g *report.Guest) []string {
 	var bad []string
 	for _, ip := range sortedKeys(g.ARP) {
 		for _, mac := range g.ARP[ip] {
-			if mac != g.RelayMAC {
-				bad = append(bad, fmt.Sprintf("%s answered ARP for %s", mac, ip))
+			switch {
+			case ip != g.Gateway:
+				bad = append(bad, fmt.Sprintf("%s answered ARP for %s, "+
+					"which is not the relay's", mac, ip))
+			case mac != g.RelayMAC:
+				bad = append(bad, fmt.Sprintf("%s answered ARP for the relay %s, "+
+					"beside %s", mac, ip, g.RelayMAC))
 			}
 		}
 	}

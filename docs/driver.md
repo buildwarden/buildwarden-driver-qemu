@@ -21,6 +21,8 @@ then runs it in place of the copy linked into `warden`, which is frozen;
 - Works on arm64 hosts: macOS (HVF acceleration), Linux (KVM), or any host
   with TCG emulation (slow). x86_64 guests are not supported yet: the VMs use
   the arm64 `virt` machine type.
+- A macOS or Linux host: on Windows the driver refuses builds and `doctor`
+  ([The build link](#the-build-link)); use the hyperv driver there.
 
 ## Installation
 
@@ -80,6 +82,17 @@ FROM image names that auto-resolve to cloud images:
 
 Images are cached in `~/.cache/warden/images/` after first download.
 
+A `FROM` whose argument starts with `.` or `/` is a host path, not an image
+name: `/work/base.qcow2`, `./base.qcow2`, `../base.qcow2` and `.base.qcow2`
+alike, a relative one taken against the directory `warden` runs in. It means
+exactly what `--image` with that path means, and is judged and refused the
+same way, naming `(FROM)` where `--image`'s refusal names `(--image)`
+([The build link](#the-build-link)). A file in the current directory is
+`./<file>`: a bare name (`FROM base.qcow2`) is never a path, and one that
+names no catalog image boots as if there were no `FROM`. `--image` beside a
+host-path `FROM` is refused, since both would name the build's image;
+`--image` beside a catalog `FROM` wins.
+
 ## Examples
 
 Build with an explicit image path:
@@ -122,27 +135,98 @@ install media are prepared.
 
 ## Watching a build VM
 
-Two environment variables, for debugging, let you watch the build VM (not the
-relay VM), the only way to see a Windows guest, which writes nothing to the
-serial console:
+`WARDEN_QEMU_BUILD_VNC` and `WARDEN_QEMU_BUILD_MONITOR`, which once gave the
+build VM a VNC display and a QEMU monitor, are refused: each is an endpoint
+on the host that acts on the build VM, which any process of the user could
+reach, so a build with either set (and not empty) is refused before anything
+is created ([The build link](#the-build-link)).
 
-- `WARDEN_QEMU_BUILD_VNC`: a VNC display, given to QEMU's `-vnc`, such as
-  `127.0.0.1:1` or `unix:vnc.sock`, with QEMU's options after a comma
-  (`unix:vnc.sock,lossy=on`).
-- `WARDEN_QEMU_BUILD_MONITOR`: the path of a unix socket QEMU's HMP monitor
-  listens on (`-monitor unix:<path>,server,nowait`).
+## The build link
 
-A relative socket path in either is relative to the directory `warden` runs
-in, which the driver shares: the driver makes it absolute against that
-directory before it reaches QEMU, which runs in the build's work directory.
-That absolute path must fit a unix socket path, at most 103 bytes on macOS and
-107 on Linux, and hold no comma, which QEMU reads as the start of its options.
-QEMU refuses a path that does not fit and the build VM never starts, but the
-driver does not notice: QEMU's error (`UNIX socket path '...' is too long`, or
-an option it cannot parse) is shown only when `warden` runs with `-v`
-(`--verbose`), and otherwise nothing is printed and the build waits until
-`--timeout` expires or it is interrupted (Ctrl-C). Give a shorter absolute
-path, such as one under `/tmp`.
+A build's only network path is its build link to its own relay (DRV-79). In
+this driver every configuration keeps it by construction (DRV-80): nothing of
+the build's paths is made by the host or the operator, outlives the build or
+holds an endpoint of the host. So no configuration has a part, there is no
+per-build check, and `warden doctor` checks no part and needs no privilege.
+
+- **Direct boot, a cached catalog image and a Windows prepared layer.** The
+  build VM's one NIC is one end of a socket pair the driver makes for the
+  build. The pair has no name; both ends are close-on-exec, the build's relay
+  QEMU inherits one and the build QEMU the other, each by descriptor, and the
+  driver closes each once its QEMU has started. No other process can connect
+  to the link or inherit either end, and nothing of it is left after the
+  build.
+- **`--image <file>` and a host-path `FROM`.** The same link, once the driver
+  has judged the image's backing chain, element by element and before
+  anything opens it: each element a plain local file (no `nbd:`, `http:`,
+  `json:` or other protocol, no device), in qcow2 or raw format as the
+  element above it names it (one with no named format, which QEMU would
+  probe, is refused), with no external data file, and outside every qemu
+  build's work directory (`warden-qemu-<id>-*`, symbolic links resolved);
+  the image itself qcow2. It is then only read, as a cached image is: it
+  reaches no endpoint and holds nothing of another build. Its content is the
+  operator's, or for a `FROM` the Containerfile author's, who can choose any
+  file the user can read as a raw element of its chain: an accepted risk, as
+  with `--image`.
+
+What the guarantee names, for this driver (DRV-83):
+
+- **The host** is the machine the driver runs on: every address it holds and
+  every process on it, other builds' relay QEMUs' forwarded claim ports on
+  its loopback among them.
+- **Another build** is another qemu build's two VMs and its work directory,
+  whether it runs alongside, ran before or was kept (`--keep-vms`).
+- **The build VM's paths**: its only network path is its NIC, the socket pair
+  to its relay VM; its disks are its own overlay over a base no build writes,
+  and its own seed; its serial console is output the driver only reads. Its
+  devices are those disks, that NIC and an entropy source: no display,
+  monitor, shared folder or host socket.
+
+Refused before anything is created, with exit 1 and a fixable error:
+
+- `WARDEN_QEMU_BUILD_VNC` or `WARDEN_QEMU_BUILD_MONITOR` set: `WARDEN_QEMU_BUILD_VNC
+  is set: a VNC display reaches into the build VM from the host, which the
+  build link does not allow`, `fix: unset WARDEN_QEMU_BUILD_VNC`.
+- An image whose chain the judge refuses, `build image <path> (--image):
+  <cause>`, where the cause is `"<name>", the backing file of <element>, is
+  not a plain file on this host`, `<element> is in vmdk format, and only
+  qcow2 and raw are accepted`, `<element> has no format that <parent> names
+  for it, so QEMU would probe it`, `<element> has an external data file
+  (<path>)` or `<element> is in a qemu build's work directory (<dir>)`, with
+  `fix: pass a single local file, which qemu-img convert -O qcow2 <path> <new
+  file> makes` (outside any work directory, for the last); a missing file,
+  `build image <path> (--image): no such file`, `fix: correct the path (a
+  relative path is taken against the directory warden runs in)`; a file that
+  is not qcow2, `build image <path> (--image): not a qcow2 image`, `fix:
+  qemu-img convert -O qcow2 <path> <new file>`. A host-path `FROM` reads the
+  same with `(FROM)`.
+- `--image` with a host-path `FROM`: `--image <a> and the Containerfile's
+  FROM <b> both name the build's image`, `fix: drop --image, or the host path
+  from the FROM line`.
+- A Windows host, in `run`, its probe and `doctor`: `the qemu driver runs
+  builds on macOS and Linux only: on Windows it cannot give the build VM its
+  link to the relay as an inherited socket`, `fix: use the hyperv driver on
+  Windows (--driver hyperv)`.
+
+The relay's limit. The relay VM's upstream is QEMU's user network, on which
+`10.0.2.2` is the host's loopback, and a relay refuses only its own build
+link. So through its relay a build reaches the host's loopback services, its
+LAN and `169.254.169.254`, each recorded in the ledger: that is the relay's
+reach, not the build link's (bounding it is `relay-refuses-self-dial`).
+Another build's relay, at its forwarded claim port on the host's loopback,
+answers nothing once that build is claimed; in the moment before its claim,
+its claim listener answers and asks for its token.
+
+Validated natively on macOS with `make build-link` in this repository, after
+`make build` and `make assets`, without root: DRV-83's cases in four
+configurations (`direct`, `cached` from `alpine:3.21`, `image` with
+`--image`, and `from-path` with a host-path `FROM`), and each refusal above.
+It prints one line per case, configuration and target, `<case id>
+<configuration> <what> : <result>`, and one per refusal, `refuse <what> :
+<result>`; it exits 0 when no line fails, 1 when one does, 2 when it cannot
+start; its evidence, under `dist/build-link-evidence/<UTC time>/` or
+`BUILD_LINK_OUT`, names the host's macOS and QEMU versions and the images
+used. It is not yet validated on a Linux host or with a Windows guest.
 
 ## Cleaning up
 
@@ -151,8 +235,8 @@ process, when it is still the build's, its QEMUs and its work directory, each
 reported on a line of its own (`Removing the build's QEMU, process <pid>
 (<executable>)`, `Removing <dir>`). A directory a `--keep-vms` build left is
 not a dead build's and is kept. On Windows, which is not a host the driver
-supports, builds run but a killed build cannot be reaped: the driver does not
-look processes up there, and `warden clean` exits 1 for it.
+supports, it refuses builds, and `warden clean` exits 1 for it: the driver
+does not look processes up there.
 
 ## How it works
 
@@ -164,20 +248,34 @@ are the driver's commands; the driver lists no `setup` and no `clean`.
 run (warden-driver-qemu, one process per build):
     request := the start message, start.vm, and image_refresh_after and
         image_min_grace from the driver's settings
-    Preflight: qemu-system-<host arch> and qemu-img on PATH, a build link no host
+    Preflight, in the probe too, each a refusal before anything is created:
+        on Windows -> refuse
+        WARDEN_QEMU_BUILD_VNC or WARDEN_QEMU_BUILD_MONITOR set -> refuse
+        --image and a host-path FROM (its argument starts with . or /) -> refuse
+        the image is --image, else a host-path FROM:
+            missing, or not qcow2 -> refuse
+            for each element of its backing chain, top first, opening only that file:
+                refuse a protocol or a non-file, a format but qcow2 or raw (or none
+                    named), a data file, a qemu build's work directory (symlinks
+                    resolved)
+                next: its backing file, relative to the element, in its named format
+        else a FROM that is not a host path is resolved as a catalog name
+        qemu-system-<host arch> and qemu-img on PATH, a build link no host
         interface holds, the relay's resolvers
     save state {run: pid, start time, executable; tmp_root}
-        (no run where the driver does not look processes up: Windows)
     work dir := <tmp_root>/warden-qemu-<build id>-XXXX
     resolve the build VM: direct boot (assets beside the driver), a cloud image or
         --image with an overlay and a CIDATA seed, or a Windows layer (a due refresh
         starts the detached image-prepare below)
     relay initrd := relay base initramfs + the relay beside the driver, in the work dir
+    the link := a socket pair, both ends close-on-exec, with no name
     each QEMU runs in the work dir, in its own process group, with its pid file there
-        (<work dir>/relay.pid, build.pid), and names the stream socket between them
-        as vlan.sock, relative to the work dir: a unix socket path is short
-    start the relay QEMU, serving vlan.sock; claim it at its loopback-forwarded port
-    start the build QEMU on vlan.sock; started; wait for stop or end of input
+        (<work dir>/relay.pid, build.pid), and inherits its end of the link at fd 3,
+        its NIC's stream backend
+    start the relay QEMU with its end; close that end; claim it at its
+        loopback-forwarded port
+    start the build QEMU with the build's end; close that end; started; wait for
+        stop or end of input
     stop both QEMUs (SIGTERM, then kill after 5 s); remove the work dir unless kept
 
 reap <build id> (state file):

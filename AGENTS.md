@@ -29,6 +29,7 @@ Before pushing, run `make lint` and `make test`, and `make lint` with
 | The binary's `main` | [`cmd/warden-driver-qemu/`](cmd/warden-driver-qemu/) |
 | The driver: its commands for the kit, run, reap, doctor, images, the background refresh | [`internal/qemu/`](internal/qemu/); `command.go` maps the contract's commands |
 | The direct-boot build VM's initramfs | [`tools/build-vm/`](tools/build-vm/), built by `make assets` with the relay VM from buildwarden's `tools/relay-vm` at the pin |
+| The build link's native proof, `make build-link` | [`tools/build-link/`](tools/build-link/): the host program and the guest's probe |
 | What a user reads | [`docs/driver.md`](docs/driver.md) and [`docs/installation.md`](docs/installation.md) |
 | The kit, `warden`, the Go relay, `warden-io`, the relay VM's scripts and the contract's suite | `github.com/buildwarden/buildwarden` at the version `go.mod` requires (the kit pin), moved by an ordinary item; `make build`, `make assets` and `make driver-conformance` build them from it |
 
@@ -42,8 +43,10 @@ driver, linked into `warden`, until its removal; changes are made here.
 ## Tests
 
 `make test` runs the unit tests: the commands, reap over a fake process
-table and over live processes (macOS and Linux), the background refresh, and
-`tools/build-vm`'s scripts as text. CI also runs `make lint` for Linux,
+table and over live processes (macOS and Linux), the background refresh, the
+build link (the socket pair's ends, the QEMU command lines, the knobs' and the
+image chain's refusals), `tools/build-vm`'s scripts as text, and
+`tools/build-link`'s verdicts from recorded results. CI also runs `make lint` for Linux,
 macOS and Windows, `make build`, and the driver contract's static tier
 (`make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"`), all on
 Linux.
@@ -78,8 +81,12 @@ natively validated (`qemu-windows-guests`).
    (the linked copy) on the same Mac: they differ only by the binary's own
    changes (the driver list's line, the kit's error prefix, the fix texts
    naming `make assets`, the bug URL, clean's reaping of dead builds, the
-   teardown when `warden` dies, image list's order beside a vz binary, and
-   the refresh log's last line).
+   teardown when `warden` dies, image list's order beside a vz binary, the
+   refresh log's last line, the refusal of `WARDEN_QEMU_BUILD_VNC` and
+   `WARDEN_QEMU_BUILD_MONITOR`, and the refusals of an image's backing chain).
+6. The build link: `make build-link` (no `sudo`), with no other QEMU build
+   running, after `make assets`; it exits 0, and its evidence directory is
+   kept with the run's.
 
 `qemu-any`, the Linux host, waits for a Linux machine; CI's Linux jobs are
 the Linux run meanwhile.

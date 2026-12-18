@@ -19,6 +19,8 @@ the order of the phases:
 - `internal/qemu`: its code, with its tests;
 - `tools/build-vm`: the script that builds the direct-boot build VM's
   initramfs, and `tools/win-image-prep`: notes on the Windows install media;
+- `tools/build-link`: `make build-link`, the native proof of the build link
+  ([The build link](docs/driver.md#the-build-link));
 - `docs/`: the [driver's guide](docs/driver.md) and its
   [installation](docs/installation.md).
 
@@ -37,6 +39,7 @@ make assets   # dist/: the relay VM's kernel and initramfs, the build VM's initr
 make test
 make lint
 make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"
+make build-link   # after make build and make assets, on macOS or Linux
 ```
 
 `dist/warden` then runs `dist/warden-driver-qemu` for `--driver qemu`; see

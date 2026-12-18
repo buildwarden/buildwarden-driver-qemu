@@ -1,6 +1,7 @@
 package qemu
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -81,4 +82,58 @@ func streamSocket(t *testing.T, args []string) string {
 		t.Fatalf("stream socket paths %q in %q, want one", paths, args)
 	}
 	return paths[0]
+}
+
+// The debug knobs' relative paths are the driver's working directory's, as
+// they were when QEMU ran there, not the work directory's QEMU runs in: a
+// unix: VNC display, with its options kept, and the monitor's socket. Any
+// other VNC display reaches QEMU as given.
+func TestDebugKnobPathsStayTheDrivers(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	workDir := filepath.Join(t.TempDir(), workDirPrefix(reapID)+"1234")
+	d := &Driver{Accel: "tcg", QEMUBinary: "qemu-system-test"}
+	cfg := &buildVMConfig{Arch: "aarch64", CPUs: 1, MemoryMB: 512,
+		Kernel: "/assets/build-vm-vmlinuz", Initrd: "/assets/build-vm-initramfs.cpio.gz"}
+
+	for _, tc := range []struct {
+		vnc, wantVNC string
+	}{
+		{"unix:vnc.sock", "unix:" + filepath.Join(cwd, "vnc.sock")},
+		{"unix:debug/vnc.sock,lossy=on", "unix:" + filepath.Join(cwd, "debug", "vnc.sock") + ",lossy=on"},
+		{"127.0.0.1:1", "127.0.0.1:1"},
+	} {
+		t.Run(tc.vnc, func(t *testing.T) {
+			t.Setenv("WARDEN_QEMU_BUILD_VNC", tc.vnc)
+			t.Setenv("WARDEN_QEMU_BUILD_MONITOR", "monitor.sock")
+			cmd, err := d.buildVMCommand(cfg, workDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := argAfter(t, cmd.Args, "-vnc"); got != tc.wantVNC {
+				t.Errorf("-vnc %q, want %q", got, tc.wantVNC)
+			}
+			wantMon := "unix:" + filepath.Join(cwd, "monitor.sock") + ",server,nowait"
+			if got := argAfter(t, cmd.Args, "-monitor"); got != wantMon {
+				t.Errorf("-monitor %q, want %q", got, wantMon)
+			}
+		})
+	}
+}
+
+// argAfter is the value of the one flag in args.
+func argAfter(t *testing.T, args []string, flag string) string {
+	t.Helper()
+	var values []string
+	for i, a := range args {
+		if a == flag && i+1 < len(args) {
+			values = append(values, args[i+1])
+		}
+	}
+	if len(values) != 1 {
+		t.Fatalf("%s values %q in %q, want one", flag, values, args)
+	}
+	return values[0]
 }

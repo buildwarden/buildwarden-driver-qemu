@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -210,10 +211,15 @@ func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string) (*exec.Cmd, 
 	// Debug knobs (build VM only): attach a loopback VNC / HMP monitor to
 	// observe the guest — Windows guests write nothing to serial, so this is
 	// the only way to see the warden-io / networking phase.
+	// A path in either is the driver's working directory's, not the work
+	// directory's, which QEMU runs in.
 	if vnc := os.Getenv("WARDEN_QEMU_BUILD_VNC"); vnc != "" {
+		vnc, err := absVNC(vnc)
+		if err != nil {
+			return nil, fmt.Errorf("WARDEN_QEMU_BUILD_VNC: %w", err)
+		}
 		args = append(args, "-vnc", vnc)
 	}
-	// The monitor's path is the driver's, not the work directory's.
 	if mon := os.Getenv("WARDEN_QEMU_BUILD_MONITOR"); mon != "" {
 		mon, err := filepath.Abs(mon)
 		if err != nil {
@@ -222,6 +228,24 @@ func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string) (*exec.Cmd, 
 		args = append(args, "-monitor", "unix:"+mon+",server,nowait")
 	}
 	return d.qemuCommand(binary, "build", workDir, args), nil
+}
+
+// absVNC makes the path of a unix: VNC display absolute, leaving its options
+// and any other display as they are.
+func absVNC(vnc string) (string, error) {
+	rest, ok := strings.CutPrefix(vnc, "unix:")
+	if !ok {
+		return vnc, nil
+	}
+	path, opts, _ := strings.Cut(rest, ",")
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if opts != "" {
+		path += "," + opts
+	}
+	return "unix:" + path, nil
 }
 
 func (p *vmProcess) stop() {

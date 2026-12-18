@@ -211,17 +211,20 @@ func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string) (*exec.Cmd, 
 	// Debug knobs (build VM only): attach a loopback VNC / HMP monitor to
 	// observe the guest — Windows guests write nothing to serial, so this is
 	// the only way to see the warden-io / networking phase.
-	// A path in either is the driver's working directory's, not the work
-	// directory's, which QEMU runs in.
+	// A relative socket path in either is the driver's working directory's,
+	// not the work directory's, which QEMU runs in (debugSocket).
 	if vnc := os.Getenv("WARDEN_QEMU_BUILD_VNC"); vnc != "" {
-		vnc, err := absVNC(vnc)
-		if err != nil {
-			return nil, fmt.Errorf("WARDEN_QEMU_BUILD_VNC: %w", err)
+		if opts, ok := strings.CutPrefix(vnc, "unix:"); ok {
+			opts, err := debugSocket(workDir, "vnc", opts)
+			if err != nil {
+				return nil, fmt.Errorf("WARDEN_QEMU_BUILD_VNC: %w", err)
+			}
+			vnc = "unix:" + opts
 		}
 		args = append(args, "-vnc", vnc)
 	}
 	if mon := os.Getenv("WARDEN_QEMU_BUILD_MONITOR"); mon != "" {
-		mon, err := filepath.Abs(mon)
+		mon, err := debugSocket(workDir, "monitor", mon)
 		if err != nil {
 			return nil, fmt.Errorf("WARDEN_QEMU_BUILD_MONITOR: %w", err)
 		}
@@ -230,22 +233,46 @@ func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string) (*exec.Cmd, 
 	return d.qemuCommand(binary, "build", workDir, args), nil
 }
 
-// absVNC makes the path of a unix: VNC display absolute, leaving its options
-// and any other display as they are.
-func absVNC(vnc string) (string, error) {
-	rest, ok := strings.CutPrefix(vnc, "unix:")
-	if !ok {
-		return vnc, nil
+// debugSocket is a debug knob's unix socket as QEMU, in the work directory,
+// reaches it. opts is QEMU option text: the socket's path runs to its first
+// single comma (a doubled comma is a literal one), and the rest is options.
+// An absolute path reaches QEMU as given. A relative one is the driver's
+// working directory's, where QEMU bound it when it ran there: it becomes
+// <link>/<file name>, through a link in the work directory to the path's
+// directory, so that what QEMU binds stays within a unix socket path's limit
+// and holds none of the commas the directory's own path may, however long
+// that path is. The link goes with the work directory.
+func debugSocket(workDir, link, opts string) (string, error) {
+	path, rest := splitQEMUOpt(opts)
+	if path == "" || filepath.IsAbs(path) {
+		return opts, nil
 	}
-	path, opts, _ := strings.Cut(rest, ",")
-	path, err := filepath.Abs(path)
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
-	if opts != "" {
-		path += "," + opts
+	if err := os.Symlink(filepath.Dir(abs), filepath.Join(workDir, link)); err != nil {
+		return "", fmt.Errorf("reaching %s from the work directory: %w "+
+			"(give the socket an absolute path)", path, err)
 	}
-	return "unix:" + path, nil
+	return strings.ReplaceAll(filepath.Join(link, filepath.Base(abs)), ",", ",,") + rest, nil
+}
+
+// splitQEMUOpt splits QEMU option text at its first single comma, as QEMU
+// does: the first value, with each doubled comma made one, and the rest from
+// that comma on.
+func splitQEMUOpt(s string) (value, rest string) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == ',' {
+			if i+1 == len(s) || s[i+1] != ',' {
+				return b.String(), s[i:]
+			}
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String(), ""
 }
 
 func (p *vmProcess) stop() {

@@ -153,7 +153,10 @@ run (warden-driver-qemu, one process per build):
         (<work dir>/relay.pid, build.pid), and names the stream socket between them
         as vlan.sock, relative to the work dir: a unix socket path is short
     start the relay QEMU, serving vlan.sock; claim it at its loopback-forwarded port
-    start the build QEMU on vlan.sock; started; wait for stop or end of input
+    start the build QEMU on vlan.sock, with a relative socket path of
+        WARDEN_QEMU_BUILD_VNC (unix:) or WARDEN_QEMU_BUILD_MONITOR given as
+        <vnc|monitor>/<file>, through a link in the work dir to its directory in
+        the driver's working directory; started; wait for stop or end of input
     stop both QEMUs (SIGTERM, then kill after 5 s); remove the work dir unless kept
 
 reap <build id> (state file):

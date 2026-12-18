@@ -1,6 +1,7 @@
 package qemu
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,43 +85,94 @@ func streamSocket(t *testing.T, args []string) string {
 	return paths[0]
 }
 
-// The debug knobs' relative paths are the driver's working directory's, as
-// they were when QEMU ran there, not the work directory's QEMU runs in: a
-// unix: VNC display, with its options kept, and the monitor's socket. Any
-// other VNC display reaches QEMU as given.
+// The debug knobs' relative socket paths are the driver's working
+// directory's, as they were when QEMU ran there, not the work directory's QEMU
+// runs in: a unix: VNC display, with its options kept, and the monitor's
+// socket. QEMU is given a short path through a link in the work directory, so
+// a working directory too long for a unix socket path, with a comma in it,
+// still takes the socket, and removing the work directory removes the link
+// only. An absolute path, and any other VNC display, reach QEMU as given.
 func TestDebugKnobPathsStayTheDrivers(t *testing.T) {
-	cwd, err := os.Getwd()
-	if err != nil {
+	cwd := filepath.Join(t.TempDir(), strings.Repeat("d", 100)+",x")
+	if err := os.MkdirAll(filepath.Join(cwd, "debug"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	workDir := filepath.Join(t.TempDir(), workDirPrefix(reapID)+"1234")
+	if len(filepath.Join(cwd, "vnc.sock")) <= maxSocketPath {
+		t.Fatalf("working directory %q is short enough for an absolute socket path", cwd)
+	}
+	t.Chdir(cwd)
 	d := &Driver{Accel: "tcg", QEMUBinary: "qemu-system-test"}
 	cfg := &buildVMConfig{Arch: "aarch64", CPUs: 1, MemoryMB: 512,
 		Kernel: "/assets/build-vm-vmlinuz", Initrd: "/assets/build-vm-initramfs.cpio.gz"}
 
 	for _, tc := range []struct {
 		vnc, wantVNC string
+		bound        string // where the VNC socket lands, relative to cwd
 	}{
-		{"unix:vnc.sock", "unix:" + filepath.Join(cwd, "vnc.sock")},
-		{"unix:debug/vnc.sock,lossy=on", "unix:" + filepath.Join(cwd, "debug", "vnc.sock") + ",lossy=on"},
-		{"127.0.0.1:1", "127.0.0.1:1"},
+		{"unix:vnc.sock", "unix:vnc/vnc.sock", "vnc.sock"},
+		{"unix:debug/vnc.sock,lossy=on", "unix:vnc/vnc.sock,lossy=on", "debug/vnc.sock"},
+		{"unix:a,,b.sock,lossy=on", "unix:vnc/a,,b.sock,lossy=on", "a,b.sock"},
+		{"unix:/run/vnc.sock,lossy=on", "unix:/run/vnc.sock,lossy=on", ""},
+		{"127.0.0.1:1", "127.0.0.1:1", ""},
 	} {
 		t.Run(tc.vnc, func(t *testing.T) {
+			workDir := filepath.Join(t.TempDir(), workDirPrefix(reapID)+"1234")
+			if err := os.Mkdir(workDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			t.Setenv("WARDEN_QEMU_BUILD_VNC", tc.vnc)
 			t.Setenv("WARDEN_QEMU_BUILD_MONITOR", "monitor.sock")
 			cmd, err := d.buildVMCommand(cfg, workDir)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := argAfter(t, cmd.Args, "-vnc"); got != tc.wantVNC {
-				t.Errorf("-vnc %q, want %q", got, tc.wantVNC)
+			vnc := argAfter(t, cmd.Args, "-vnc")
+			if vnc != tc.wantVNC {
+				t.Errorf("-vnc %q, want %q", vnc, tc.wantVNC)
 			}
-			wantMon := "unix:" + filepath.Join(cwd, "monitor.sock") + ",server,nowait"
-			if got := argAfter(t, cmd.Args, "-monitor"); got != wantMon {
-				t.Errorf("-monitor %q, want %q", got, wantMon)
+			mon := argAfter(t, cmd.Args, "-monitor")
+			if want := "unix:monitor/monitor.sock,server,nowait"; mon != want {
+				t.Errorf("-monitor %q, want %q", mon, want)
+			}
+
+			sockets := map[string]string{"monitor.sock": mon}
+			if tc.bound != "" {
+				sockets[tc.bound] = vnc
+			}
+			for bound, arg := range sockets {
+				l := bindFrom(t, cmd.Dir, arg)
+				if fi, err := os.Stat(filepath.Join(cwd, bound)); err != nil ||
+					fi.Mode()&os.ModeSocket == 0 {
+					t.Errorf("%q bound from the work directory is not a socket at %q in "+
+						"the working directory: %v", arg, bound, err)
+				}
+				_ = l.Close()
+			}
+			if err := os.RemoveAll(workDir); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(cwd, "debug")); err != nil {
+				t.Errorf("removing the work directory reached the working directory: %v", err)
 			}
 		})
 	}
+}
+
+// bindFrom binds the unix socket a QEMU display argument names, from dir, as
+// QEMU running there does.
+func bindFrom(t *testing.T, dir, arg string) net.Listener {
+	t.Helper()
+	path, _ := splitQEMUOpt(strings.TrimPrefix(arg, "unix:"))
+	if len(path) > maxSocketPath {
+		t.Errorf("socket path %q is %d bytes, longer than a unix socket takes",
+			path, len(path))
+	}
+	t.Chdir(dir)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatalf("binding %q in %q: %v", path, dir, err)
+	}
+	return l
 }
 
 // argAfter is the value of the one flag in args.

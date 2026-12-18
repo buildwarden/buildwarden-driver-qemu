@@ -248,11 +248,20 @@ func judgeFile(e element, real string) (*element, *chainFault) {
 	next := element{name: h.backing, path: h.backing, format: h.backingFormat,
 		parent: e.path}
 	if !filepath.IsAbs(next.path) {
-		// QEMU takes a relative backing file name against the directory of
-		// the file that names it, as it was opened, not as links resolve.
-		next.path = filepath.Join(filepath.Dir(e.path), next.path)
+		next.path = combine(e.path, next.path)
 	}
 	return &next, nil
+}
+
+// combine returns the path QEMU opens a relative backing file name by: the
+// path of the file that names it, as it was opened, up to its last
+// separator, then the name, uncleaned (QEMU's path_combine). The kernel
+// resolves each ".." in it after the links before it, as judgeName's
+// filepath.EvalSymlinks does; cleaning it first would judge another file
+// than QEMU opens when a link to a directory precedes a "..".
+func combine(parent, name string) string {
+	i := strings.LastIndexAny(parent, "/"+string(filepath.Separator))
+	return parent[:i+1] + name
 }
 
 // qcow2Header is what the chain check reads of a qcow2 header.

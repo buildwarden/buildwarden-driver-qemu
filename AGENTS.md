@@ -46,8 +46,8 @@ driver, linked into `warden`, until its removal; changes are made here.
 table and over live processes (macOS and Linux), the background refresh, the
 build link (the socket pair's ends, the QEMU command lines, the knobs' and the
 image chain's refusals), `tools/build-vm`'s scripts as text, and
-`tools/build-link`'s verdicts from recorded results. CI also runs `make lint` for Linux,
-macOS and Windows, `make build`, and the driver contract's static tier
+`tools/build-link`'s verdicts from recorded results and its exit 2 when it
+cannot start. CI also runs `make lint` for Linux, macOS and Windows, `make build`, and the driver contract's static tier
 (`make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"`), all on
 Linux.
 

@@ -248,7 +248,8 @@ are the driver's commands; the driver lists no `setup` and no `clean`.
 run (warden-driver-qemu, one process per build):
     request := the start message, start.vm, and image_refresh_after and
         image_min_grace from the driver's settings
-    Preflight, in the probe too, each a refusal before anything is created:
+    Preflight, in the probe too, each a refusal before anything is created
+        (warden's probe carries no FROM, so a FROM is judged in run alone):
         on Windows -> refuse
         WARDEN_QEMU_BUILD_VNC or WARDEN_QEMU_BUILD_MONITOR set -> refuse
         --image and a host-path FROM (its argument starts with . or /) -> refuse
@@ -258,7 +259,10 @@ run (warden-driver-qemu, one process per build):
                 refuse a protocol or a non-file, a format but qcow2 or raw (or none
                     named), a data file, a qemu build's work directory (symlinks
                     resolved)
-                next: its backing file, relative to the element, in its named format
+                next: its backing file in its named format; a relative name is
+                    appended to the element's path up to its last /, uncleaned,
+                    as QEMU does, so a .. after a linked directory resolves as
+                    the kernel resolves it
         else a FROM that is not a host path is resolved as a catalog name
         qemu-system-<host arch> and qemu-img on PATH, a build link no host
         interface holds, the relay's resolvers

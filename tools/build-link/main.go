@@ -21,6 +21,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -33,17 +34,30 @@ import (
 )
 
 func main() {
-	out := flag.String("out", "", "the evidence directory (default "+
+	os.Exit(buildLink(os.Args[1:], os.Stderr))
+}
+
+// buildLink runs the program with its arguments and returns its exit code:
+// 2 when it cannot start (an argument it does not take, a missing file, a
+// warden-driver-qemu on PATH), else 1 when a line fails and 0 when none does.
+func buildLink(args []string, stderr io.Writer) int {
+	flags := flag.NewFlagSet("build-link", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	out := flags.String("out", "", "the evidence directory (default "+
 		"dist/build-link-evidence/<UTC time>)")
-	flag.Parse()
-	if flag.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "build-link: unexpected arguments %v\n", flag.Args())
-		os.Exit(2)
+	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
+		return 2
+	}
+	if flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "build-link: unexpected arguments %v\n", flags.Args())
+		return 2
 	}
 	p, err := start(*out)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "build-link: %v\n", err)
-		os.Exit(2)
+		fmt.Fprintf(stderr, "build-link: %v\n", err)
+		return 2
 	}
 	p.say("build-link: evidence in %s", p.out)
 	sig := make(chan os.Signal, 1)
@@ -57,7 +71,7 @@ func main() {
 	}()
 	p.run()
 	p.cleanup()
-	os.Exit(p.finish())
+	return p.finish()
 }
 
 // prog is one run: its paths and what it found.

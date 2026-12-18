@@ -6,10 +6,16 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, refusal)
-	os.Exit(2)
+	os.Exit(buildLink(os.Args[1:], os.Stderr))
+}
+
+// buildLink cannot start on this host: it says so and returns 2.
+func buildLink(_ []string, stderr io.Writer) int {
+	fmt.Fprintln(stderr, refusal)
+	return 2
 }

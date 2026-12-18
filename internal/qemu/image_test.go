@@ -87,10 +87,25 @@ func writeRaw(t *testing.T, path string) {
 	}
 }
 
+// linkDeeper makes dir/sub/deeper and dir/lnk, a symbolic link to it, so
+// that dir/lnk/.. is dir/sub, as the kernel and QEMU resolve it, where
+// cleaning the path lexically gives dir.
+func linkDeeper(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "sub", "deeper"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("sub", "deeper"), filepath.Join(dir, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A chain of plain local qcow2 and raw files, by relative and by absolute
 // backing names, outside every work directory, is sound; so is one reached
 // through a symbolic link, whose relative backing name QEMU takes against
-// the link's directory.
+// the link's directory; so is one whose backing name passes through a linked
+// directory and "..", judged where QEMU opens it (dir/sub) and not where the
+// path cleans to (dir, where it is missing).
 func TestJudgeChainSound(t *testing.T) {
 	dir := t.TempDir()
 	writeRaw(t, filepath.Join(dir, "base.raw"))
@@ -105,8 +120,14 @@ func TestJudgeChainSound(t *testing.T) {
 		filepath.Join(dir, "link.qcow2")); err != nil {
 		t.Fatal(err)
 	}
+	linkDeeper(t, dir)
+	writeRaw(t, filepath.Join(dir, "sub", "phys.raw"))
+	writeQCOW2(t, filepath.Join(dir, "sub", "phys.qcow2"), qimg{backing: "phys.raw",
+		backingFmt: "raw"})
+	writeQCOW2(t, filepath.Join(dir, "dotdot.qcow2"), qimg{backing: "lnk/../phys.qcow2",
+		backingFmt: "qcow2"})
 	for _, top := range []string{"img/top.qcow2", "v2.qcow2", "single.qcow2",
-		"link.qcow2"} {
+		"link.qcow2", "dotdot.qcow2"} {
 		if bad := judgeChain(filepath.Join(dir, top)); bad != nil {
 			t.Errorf("%s: %s", top, bad.msg)
 		}
@@ -204,6 +225,15 @@ func refusals(lis *listener) []refusal {
 			writeQCOW2(t, p, qimg{})
 			return p
 		}, "build-overlay.qcow2 is in a qemu build's work directory"},
+		{"backing through a linked directory and ..", func(t *testing.T, dir string) string {
+			// lnk/.. is sub, as the kernel resolves it and QEMU opens it,
+			// not dir, where a sound decoy lies.
+			linkDeeper(t, dir)
+			writeQCOW2(t, filepath.Join(dir, "evil.qcow2"), qimg{})
+			writeQCOW2(t, filepath.Join(dir, "sub", "evil.qcow2"), qimg{
+				backing: "nbd://" + lis.addr + "/evil", backingFmt: "raw"})
+			return top(t, dir, qimg{backing: "lnk/../evil.qcow2", backingFmt: "qcow2"})
+		}, `"nbd://` + lis.addr + `/evil", the backing file of `},
 		{"format QEMU would probe", func(t *testing.T, dir string) string {
 			writeRaw(t, filepath.Join(dir, "base.raw"))
 			return top(t, dir, qimg{backing: "base.raw"})
@@ -547,6 +577,25 @@ func TestJudgeQEMUImgImages(t *testing.T) {
 		"nbd.qcow2", "1M")
 	if bad := judgeChain(filepath.Join(dir, "top.qcow2")); bad != nil {
 		t.Errorf("top.qcow2: %s", bad.msg)
+	}
+	// Through a linked directory and "..", QEMU opens sub/evil.qcow2 (whose
+	// backing is phys.raw), not the decoy evil.qcow2 the cleaned path names
+	// (whose backing is decoy.raw); the check judges the same file.
+	linkDeeper(t, dir)
+	run("create", "-f", "raw", "sub/phys.raw", "1M")
+	run("create", "-f", "qcow2", "-b", "phys.raw", "-F", "raw", "sub/evil.qcow2")
+	run("create", "-f", "qcow2", "-u", "-b", "decoy.raw", "-F", "raw", "evil.qcow2", "1M")
+	run("create", "-f", "qcow2", "-u", "-b", "lnk/../evil.qcow2", "-F", "qcow2",
+		"dotdot.qcow2", "1M")
+	info := exec.Command("qemu-img", "info", "--backing-chain", "-U", "dotdot.qcow2")
+	info.Dir = dir
+	if out, err := info.CombinedOutput(); err != nil ||
+		!strings.Contains(string(out), "backing file: phys.raw") {
+		t.Errorf("qemu-img info of dotdot.qcow2 (%v) does not read sub/evil.qcow2:\n%s",
+			err, out)
+	}
+	if bad := judgeChain(filepath.Join(dir, "dotdot.qcow2")); bad != nil {
+		t.Errorf("dotdot.qcow2: %s", bad.msg)
 	}
 	for name, want := range map[string]string{
 		"data.qcow2": "has an external data file (data.raw)",

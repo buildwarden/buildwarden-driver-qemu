@@ -120,6 +120,27 @@ re-prepare that cannot start). The background re-prepare is
 [`tools/win-image-prep`](../tools/win-image-prep/README.md) notes how the
 install media are prepared.
 
+## Watching a build VM
+
+Two environment variables, for debugging, let you watch the build VM (not the
+relay VM), the only way to see a Windows guest, which writes nothing to the
+serial console:
+
+- `WARDEN_QEMU_BUILD_VNC`: a VNC display, given to QEMU's `-vnc`, such as
+  `127.0.0.1:1` or `unix:vnc.sock`, with QEMU's options after a comma
+  (`unix:vnc.sock,lossy=on`).
+- `WARDEN_QEMU_BUILD_MONITOR`: the path of a unix socket QEMU's HMP monitor
+  listens on (`-monitor unix:<path>,server,nowait`).
+
+A relative socket path in either is relative to the directory `warden` runs
+in, which the driver shares: the driver makes it absolute against that
+directory before it reaches QEMU, which runs in the build's work directory.
+That absolute path must fit a unix socket path, 104 bytes on macOS and 108 on
+Linux, and hold no comma, which QEMU reads as the start of its options. A path
+that does not fit stops the build with QEMU's own error (`UNIX socket path
+'...' is too long`, or an option it cannot parse): give a shorter absolute
+path, such as one under `/tmp`.
+
 ## Cleaning up
 
 `warden clean --driver qemu` reaps each dead build of the driver: its run
@@ -153,10 +174,7 @@ run (warden-driver-qemu, one process per build):
         (<work dir>/relay.pid, build.pid), and names the stream socket between them
         as vlan.sock, relative to the work dir: a unix socket path is short
     start the relay QEMU, serving vlan.sock; claim it at its loopback-forwarded port
-    start the build QEMU on vlan.sock, with a relative socket path of
-        WARDEN_QEMU_BUILD_VNC (unix:) or WARDEN_QEMU_BUILD_MONITOR given as
-        <vnc|monitor>/<file>, through a link in the work dir to its directory in
-        the driver's working directory; started; wait for stop or end of input
+    start the build QEMU on vlan.sock; started; wait for stop or end of input
     stop both QEMUs (SIGTERM, then kill after 5 s); remove the work dir unless kept
 
 reap <build id> (state file):

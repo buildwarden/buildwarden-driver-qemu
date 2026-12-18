@@ -420,3 +420,26 @@ func TestCachedImage(t *testing.T) {
 		t.Errorf("none: %q", got)
 	}
 }
+
+// Case 3 judges the cached image by its own line of warden image verify,
+// not by the command's exit, which a stale record of a deleted directory
+// makes 1 (macos-qemu, the first run of build-link-qemu).
+func TestJudgeVerify(t *testing.T) {
+	const img = "/c/images/alpine_3_21.qcow2"
+	stale := "qemu    ok       " + img + "\nqemu    missing  /gone/dist/build-vm-vmlinuz\n" +
+		"[warden] ERROR: 1 cached layer(s) changed or missing\n"
+	if bad := judgeVerify(1, stale, img); len(bad) != 0 {
+		t.Errorf("a stale record of another file fails the cached image: %v", bad)
+	}
+	for out, want := range map[string]string{
+		"qemu    changed  " + img + "\n":            "reports " + img + " changed",
+		"qemu    missing  " + img + "\n":            "reports " + img + " missing",
+		"qemu    ok       /c/images/x" + img + "\n": "does not list " + img,
+		"": "(exit 1) does not list " + img,
+	} {
+		bad := judgeVerify(1, out, img)
+		if len(bad) != 1 || !strings.Contains(bad[0], want) {
+			t.Errorf("%q: %v, want %q", out, bad, want)
+		}
+	}
+}

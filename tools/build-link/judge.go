@@ -383,6 +383,35 @@ func cachedImage(list, file string) string {
 	return ""
 }
 
+// verifyStatus is what warden image verify's output says of path (ok,
+// changed, missing), or "" when no line of the qemu driver's names it.
+func verifyStatus(out, path string) string {
+	for _, l := range strings.Split(out, "\n") {
+		l = strings.TrimSpace(l)
+		if f := strings.Fields(l); len(f) >= 3 && f[0] == "qemu" &&
+			strings.HasSuffix(l, " "+path) {
+			return f[1]
+		}
+	}
+	return ""
+}
+
+// judgeVerify is case 3's verdict on the cached image from warden image
+// verify: its own line must say ok. The command's exit is not the verdict:
+// it is 1 for any drift in the cache, a stale record of a directory that
+// is gone among them, which says nothing of the cached image.
+func judgeVerify(code int, out, cached string) []string {
+	switch st := verifyStatus(out, cached); st {
+	case "ok":
+		return nil
+	case "":
+		return []string{fmt.Sprintf("warden image verify (exit %d) does not list %s",
+			code, cached)}
+	default:
+		return []string{fmt.Sprintf("warden image verify reports %s %s", cached, st)}
+	}
+}
+
 // The catalog image the cached configuration builds FROM, and the name of
 // its file in the driver's image cache.
 const (

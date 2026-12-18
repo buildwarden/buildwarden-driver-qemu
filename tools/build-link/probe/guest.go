@@ -167,7 +167,7 @@ func arpSweep(g *report.Guest, ifi *net.Interface, sweep []string) {
 	send(etherFrame(bcast, ifi.HardwareAddr, foreignType, []byte("build-link")))
 	g.ARP = map[string][]string{}
 	g.Foreign = []string{}
-	readFrames(fd, ifi.HardwareAddr, 2*time.Second, func(src net.HardwareAddr, typ uint16,
+	readFrames(fd, 2*time.Second, func(src net.HardwareAddr, typ uint16,
 		payload []byte) {
 		switch {
 		case typ == unix.ETH_P_ARP && len(payload) >= 28 &&
@@ -187,23 +187,28 @@ func arpSweep(g *report.Guest, ifi *net.Interface, sweep []string) {
 	})
 }
 
-// readFrames reads frames for d, passing each not sent by me to f.
-func readFrames(fd int, me net.HardwareAddr, d time.Duration,
-	f func(net.HardwareAddr, uint16, []byte)) {
+// readFrames reads frames for d, passing each the guest received to f.
+func readFrames(fd int, d time.Duration, f func(net.HardwareAddr, uint16, []byte)) {
 	tv := unix.NsecToTimeval((200 * time.Millisecond).Nanoseconds())
 	_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv)
 	buf := make([]byte, 2048)
 	for end := time.Now().Add(d); time.Now().Before(end); {
-		n, _, err := unix.Recvfrom(fd, buf, 0)
-		if err != nil || n < 14 {
+		n, from, err := unix.Recvfrom(fd, buf, 0)
+		if err != nil || n < 14 || !received(from) {
 			continue
 		}
 		src := net.HardwareAddr(append([]byte(nil), buf[6:12]...))
-		if src.String() == me.String() {
-			continue
-		}
 		f(src, binary.BigEndian.Uint16(buf[12:14]), buf[14:n])
 	}
+}
+
+// received is whether a packet socket's frame came in, rather than being
+// one the guest sent, which the socket sees too. It goes by the packet's
+// type, not its source MAC: on qemu the relay's NIC and the build VM's
+// can have the same MAC (QEMU's default for each process's first NIC).
+func received(from unix.Sockaddr) bool {
+	ll, ok := from.(*unix.SockaddrLinklayer)
+	return ok && ll.Pkttype != unix.PACKET_OUTGOING
 }
 
 func etherFrame(dst, src []byte, typ uint16, payload []byte) []byte {

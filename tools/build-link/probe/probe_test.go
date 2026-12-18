@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"slices"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestParseRoute(t *testing.T) {
@@ -62,5 +64,23 @@ func TestChecksum(t *testing.T) {
 	binary.BigEndian.PutUint16(req[2:], checksum(req))
 	if checksum(req) != 0 {
 		t.Errorf("a message with its checksum sums to %#x", checksum(req))
+	}
+}
+
+// The sweep keeps every frame the guest received, whatever its source MAC
+// (the relay's NIC can have the guest's own, as both QEMUs' first NIC takes
+// QEMU's default), and drops only the frames the guest sent.
+func TestReceived(t *testing.T) {
+	for _, c := range []struct {
+		typ  uint8
+		want bool
+	}{{unix.PACKET_HOST, true}, {unix.PACKET_BROADCAST, true},
+		{unix.PACKET_MULTICAST, true}, {unix.PACKET_OUTGOING, false}} {
+		if got := received(&unix.SockaddrLinklayer{Pkttype: c.typ}); got != c.want {
+			t.Errorf("packet type %d: received %v, want %v", c.typ, got, c.want)
+		}
+	}
+	if received(&unix.SockaddrInet4{}) || received(nil) {
+		t.Error("a frame with no link-layer address taken as received")
 	}
 }

@@ -20,14 +20,16 @@ import (
 // script is every build's: warden-io (in /bin on direct boot, in
 // /opt/warden from a cloud image) fetches the probe and its spec from the
 // build's context, and the build runs it, then stays up for hold seconds,
-// so that the host can be looked at while it runs.
+// so that the host can be looked at while it runs. The direct-boot
+// initramfs links no chmod, so the probe is made executable by busybox's
+// there (TestScriptRunsOnDirectBoot).
 const script = `#!/bin/sh
 set -e
 IO=/opt/warden/warden-io
 [ -x "$IO" ] || IO=/bin/warden-io
 "$IO" fetch build-link-probe -o /tmp/build-link-probe
 "$IO" fetch spec.json -o /tmp/build-link-spec.json
-chmod 0755 /tmp/build-link-probe
+chmod 0755 /tmp/build-link-probe 2>/dev/null || busybox chmod 0755 /tmp/build-link-probe
 /tmp/build-link-probe /tmp/build-link-spec.json
 sleep %d
 `

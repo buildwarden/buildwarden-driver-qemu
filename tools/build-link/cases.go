@@ -374,10 +374,8 @@ func (p *prog) imagesUnchanged(s *setup, cfg config) {
 	case "cached":
 		what = "the cached image is unchanged (warden image verify)"
 		files = []string{s.cached}
-		if code, _ := p.cmd("image-verify", p.warden, "image", "verify", "--driver",
-			"qemu"); code != 0 {
-			bad = append(bad, fmt.Sprintf("warden image verify exits %d", code))
-		}
+		code, out := p.cmd("image-verify", p.warden, "image", "verify", "--driver", "qemu")
+		bad = append(bad, judgeVerify(code, out, s.cached)...)
 	case "image", "from-path":
 		files = []string{s.image, s.base}
 	default:

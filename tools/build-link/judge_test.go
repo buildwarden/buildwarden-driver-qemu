@@ -275,10 +275,11 @@ func TestJudgeGuest(t *testing.T) {
 			t.Errorf("one MAC for both NICs: %s", l)
 		}
 	}
-	// An x86-64 guest: q35's own SATA controller and SMBus.
+	// An x86-64 guest: q35's own SATA controller, empty, and SMBus.
 	q35 := goodGuest(0)
 	q35.Devices = append(q35.Devices,
-		report.Device{Name: "0000:00:1f.2", Vendor: 0x8086, Device: 0x2922, Class: 0x010601},
+		report.Device{Name: "0000:00:1f.2", Vendor: 0x8086, Device: 0x2922, Class: 0x010601,
+			SATA: report.SATAEmpty},
 		report.Device{Name: "0000:00:1f.3", Vendor: 0x8086, Device: 0x2930, Class: 0x0c0500})
 	for _, l := range judgeGuest(q35, 0) {
 		if l.result != pass {
@@ -307,8 +308,18 @@ func TestJudgeGuest(t *testing.T) {
 		"a second SATA controller": {func(g *report.Guest) {
 			for _, n := range []string{"0000:00:1f.2", "0000:00:05.0"} {
 				g.Devices = append(g.Devices, report.Device{Name: n, Vendor: 0x8086,
-					Device: 0x2922, Class: 0x010601})
+					Device: 0x2922, Class: 0x010601, SATA: report.SATAEmpty})
 			}
+		}, "the guest's devices are its disks, its seed, that NIC and the entropy source alone"},
+		// A host file on the board's own controller adds no PCI function and
+		// no virtio device: only the controller's ports show it.
+		"a disk on the board's SATA controller": {func(g *report.Guest) {
+			g.Devices = append(g.Devices, report.Device{Name: "0000:00:1f.2",
+				Vendor: 0x8086, Device: 0x2922, Class: 0x010601, SATA: "dev1.0: ata"})
+		}, "the guest's devices are its disks, its seed, that NIC and the entropy source alone"},
+		"a SATA controller the probe did not look at": {func(g *report.Guest) {
+			g.Devices = append(g.Devices, report.Device{Name: "0000:00:1f.2",
+				Vendor: 0x8086, Device: 0x2922, Class: 0x010601})
 		}, "the guest's devices are its disks, its seed, that NIC and the entropy source alone"},
 		"a VGA card": {func(g *report.Guest) {
 			g.Devices = append(g.Devices, report.Device{Name: "0000:00:02.0",

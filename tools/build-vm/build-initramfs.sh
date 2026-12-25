@@ -1,66 +1,82 @@
 #!/bin/sh
-# Builds a minimal initramfs for the build VM (qemu direct boot, aarch64).
-# Takes the kernel modules from $RELAY_CACHE/linux-virt.apk, so they match the
-# relay's vmlinuz, and fetches Alpine's static busybox into
-# tools/build-vm/.cache/. RELAY_CACHE is the cache of the relay VM's build,
-# by default .tmp/relay-vm/.cache under the repository's root, where make
-# assets builds the relay VM from buildwarden's tools/relay-vm at the kit pin.
-# warden-io is the kit pin's, the version go.mod requires.
+# Builds the qemu direct-boot build VM's kernel and minimal initramfs for one
+# architecture, ARCH: aarch64 or x86_64, the host's. Both the kernel with its
+# modules (Alpine's linux-virt) and Alpine's static busybox are pinned here
+# and fetched into tools/build-vm/.cache/<ARCH>/. warden-io is the kit pin's,
+# the version go.mod requires.
 #
-# Output: tools/build-vm/output/initramfs.cpio.gz and its link-channel stamp
-# (Uses the same vmlinuz as relay-vm)
+# Output: tools/build-vm/output/vmlinuz, initramfs.cpio.gz and its
+# link-channel stamp
 #
 # Dependencies: curl, cpio, gzip, tar, go, sha256sum or shasum
-# Usage: make assets, which runs ./tools/build-vm/build-initramfs.sh
+# Usage: make assets, which runs
+#        ARCH=x86_64 ./tools/build-vm/build-initramfs.sh
 
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-OUTPUT_DIR="$SCRIPT_DIR/output"
-CACHE_DIR="$SCRIPT_DIR/.cache"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-RELAY_CACHE="${RELAY_CACHE:-$REPO_ROOT/.tmp/relay-vm/.cache}"
+OUTPUT_DIR="$SCRIPT_DIR/output"
 ROOTFS_DIR="$SCRIPT_DIR/.rootfs"
 
-ALPINE_VERSION="3.21"
-ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION}/main/aarch64"
 # Pinned for reproducible assets. Alpine keeps only a branch's current
-# package, so when it moves the download fails: set both from the new one.
+# package, so when it moves the download fails: set both the version and each
+# architecture's checksum from the new one.
 # ALPINE_VERSION and BUSYBOX_VERSION match tools/firecracker-vm/build-initramfs.sh
-# (a tier-0 test checks); the checksum is aarch64's.
+# in buildwarden.
+ALPINE_VERSION="3.21"
 BUSYBOX_VERSION="1.37.0-r15"
-BUSYBOX_SHA256="47e3f057ab7742f95245a61d9bd0908f67bcb5660777b9dbab03de1c8eb51b76"
-BUSYBOX_APK="busybox-static-${BUSYBOX_VERSION}.apk"
-
-if [ ! -f "$RELAY_CACHE/linux-virt.apk" ]; then
-    echo "Error: $RELAY_CACHE/linux-virt.apk is missing; run make assets, which builds the relay VM first" >&2
+LINUX_VERSION="6.12.120-r0"
+ARCH="${ARCH:-}"
+case "$ARCH" in
+aarch64)
+    GUEST_GOARCH="arm64"
+    BUSYBOX_SHA256="47e3f057ab7742f95245a61d9bd0908f67bcb5660777b9dbab03de1c8eb51b76"
+    LINUX_SHA256="6765e153d29e3e4a9083fada92b3b84eeaaa772dfa4d06fdbf022ad897e86b6c"
+    ;;
+x86_64)
+    GUEST_GOARCH="amd64"
+    BUSYBOX_SHA256="70b3e33622ef605102f3d0d589ff8bc3aa7f7b10438348f7e78b867225f5f92c"
+    LINUX_SHA256="9b7196c3b70bde14650e816913cbcf033c83694ec11882a597ff78daed8ef9ed"
+    ;;
+*)
+    echo "Error: ARCH must be aarch64 or x86_64, not '$ARCH'; make assets sets it" >&2
     exit 1
-fi
+    ;;
+esac
+ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION}/main/${ARCH}"
+CACHE_DIR="$SCRIPT_DIR/.cache/$ARCH"
+BUSYBOX_APK="busybox-static-${BUSYBOX_VERSION}.apk"
+LINUX_APK="linux-virt-${LINUX_VERSION}.apk"
 
 mkdir -p "$OUTPUT_DIR" "$CACHE_DIR"
 
-fetch_busybox() {
-    if [ ! -f "$CACHE_DIR/$BUSYBOX_APK" ]; then
-        echo "Downloading $BUSYBOX_APK..."
-        if ! curl -fsSL "${ALPINE_MIRROR}/${BUSYBOX_APK}" -o "$CACHE_DIR/$BUSYBOX_APK.part"; then
-            echo "Error: Alpine $ALPINE_VERSION no longer has $BUSYBOX_APK; set" >&2
-            echo "BUSYBOX_VERSION and BUSYBOX_SHA256 in $0 to the current" >&2
-            echo "busybox-static (its APKINDEX) and rebuild." >&2
+# fetch_apk PACKAGE APK SHA256 NAME: downloads APK, Alpine's PACKAGE, unless
+# the cache has it, and checks it; NAME is the prefix of the two values that
+# pin it here.
+fetch_apk() {
+    if [ ! -f "$CACHE_DIR/$2" ]; then
+        echo "Downloading $2..."
+        if ! curl -fsSL "${ALPINE_MIRROR}/$2" -o "$CACHE_DIR/$2.part"; then
+            echo "Error: Alpine $ALPINE_VERSION no longer has $2 for $ARCH; set" >&2
+            echo "$4_VERSION and $4_SHA256 in $0 to the current" >&2
+            echo "$1 (its APKINDEX) and rebuild." >&2
             exit 1
         fi
-        mv "$CACHE_DIR/$BUSYBOX_APK.part" "$CACHE_DIR/$BUSYBOX_APK"
+        mv "$CACHE_DIR/$2.part" "$CACHE_DIR/$2"
     fi
-    # macOS, the qemu driver's usual host, ships shasum but not sha256sum.
+    # macOS ships shasum but not sha256sum.
     if command -v sha256sum >/dev/null 2>&1; then
-        (cd "$CACHE_DIR" && echo "$BUSYBOX_SHA256  $BUSYBOX_APK" | sha256sum -c -)
+        (cd "$CACHE_DIR" && echo "$3  $2" | sha256sum -c -)
     else
-        (cd "$CACHE_DIR" && echo "$BUSYBOX_SHA256  $BUSYBOX_APK" | shasum -a 256 -c -)
+        (cd "$CACHE_DIR" && echo "$3  $2" | shasum -a 256 -c -)
     fi
 }
 
-fetch_busybox
+fetch_apk busybox-static "$BUSYBOX_APK" "$BUSYBOX_SHA256" BUSYBOX
+fetch_apk linux-virt "$LINUX_APK" "$LINUX_SHA256" LINUX
 
-echo "Building build-vm initramfs..."
+echo "Building build-vm initramfs ($ARCH)..."
 rm -rf "$ROOTFS_DIR"
 mkdir -p "$ROOTFS_DIR"
 
@@ -92,12 +108,18 @@ done
 ln -s ../bin/busybox "$ROOTFS_DIR/sbin/ip"
 ln -s ../bin/busybox "$ROOTFS_DIR/sbin/insmod"
 
-# Kernel modules (same set as relay)
-mkdir -p "$ROOTFS_DIR/lib/modules"
-mkdir -p "$RELAY_CACHE/kernel-extract"
-tar -xzf "$RELAY_CACHE/linux-virt.apk" \
-    -C "$RELAY_CACHE/kernel-extract" 2>/dev/null || true
-KVER=$(ls "$RELAY_CACHE/kernel-extract/lib/modules/" | head -1)
+# The kernel, and the modules the init loads, from the one package. tar stops
+# after the apk's data segment here too; each file is checked instead.
+KERNEL_DIR="$CACHE_DIR/kernel-extract"
+rm -rf "$KERNEL_DIR"
+mkdir -p "$ROOTFS_DIR/lib/modules" "$KERNEL_DIR"
+tar -xzf "$CACHE_DIR/$LINUX_APK" -C "$KERNEL_DIR" 2>/dev/null || true
+if [ ! -f "$KERNEL_DIR/boot/vmlinuz-virt" ]; then
+    echo "Error: $CACHE_DIR/$LINUX_APK has no boot/vmlinuz-virt; delete it and rerun" >&2
+    exit 1
+fi
+cp "$KERNEL_DIR/boot/vmlinuz-virt" "$OUTPUT_DIR/vmlinuz"
+KVER=$(ls "$KERNEL_DIR/lib/modules/" | head -1)
 for mod in \
     fs/netfs/netfs.ko.gz \
     net/9p/9pnet.ko.gz \
@@ -107,17 +129,18 @@ for mod in \
     drivers/net/net_failover.ko.gz \
     drivers/net/virtio_net.ko.gz \
     net/packet/af_packet.ko.gz; do
-    src="$RELAY_CACHE/kernel-extract/lib/modules/$KVER/kernel/$mod"
-    if [ -f "$src" ]; then
-        dst="$ROOTFS_DIR/lib/modules/$(basename "$mod" .gz)"
-        gzip -dc "$src" > "$dst"
+    src="$KERNEL_DIR/lib/modules/$KVER/kernel/$mod"
+    if [ ! -f "$src" ]; then
+        echo "Error: $LINUX_APK has no module $mod, which the init loads" >&2
+        exit 1
     fi
+    gzip -dc "$src" > "$ROOTFS_DIR/lib/modules/$(basename "$mod" .gz)"
 done
-rm -rf "$RELAY_CACHE/kernel-extract"
+rm -rf "$KERNEL_DIR"
 
 # Cross-compile warden-io for the build VM, at the kit pin
-echo "  Cross-compiling warden-io (linux/arm64)..."
-(cd "$REPO_ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+echo "  Cross-compiling warden-io (linux/$GUEST_GOARCH)..."
+(cd "$REPO_ROOT" && GOOS=linux GOARCH="$GUEST_GOARCH" CGO_ENABLED=0 \
     go build -ldflags="-s -w" -o "$ROOTFS_DIR/bin/warden-io" \
     github.com/buildwarden/buildwarden/cmd/warden-io)
 

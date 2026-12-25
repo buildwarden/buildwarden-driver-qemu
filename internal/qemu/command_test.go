@@ -45,7 +45,7 @@ func TestDescribe(t *testing.T) {
 	wantCaps := map[string]any{"vm": true, "shell": false, "keep": "stopped",
 		"exited": false, "containerfile": "translate",
 		"guest_os": []any{"linux", "windows"}, "image_os": []any{"linux", "windows"},
-		"default_image_os": "linux"}
+		"default_image_os": "linux", "relay_shapes": []any{"linux-vm/v1"}}
 	if !reflect.DeepEqual(got.Capabilities, wantCaps) {
 		t.Errorf("capabilities %v, want %v", got.Capabilities, wantCaps)
 	}

@@ -234,7 +234,14 @@ func runPrepareVM(goarch, layer, vars, seedImg string) error {
 	qarch := qemuArchOf(goarch)
 	d := &Driver{}
 	binary := d.qemuBinary(qarch)
-	args := windowsPrepareArgs(qarch, d.detectAccel(), layer, vars, seedImg)
+	if err := d.checkKVM(); err != nil {
+		return err
+	}
+	firmware, err := efiFirmware(qarch)
+	if err != nil {
+		return err
+	}
+	args := windowsPrepareArgs(qarch, d.detectAccel(), firmware, layer, vars, seedImg)
 	if vnc := os.Getenv("WARDEN_QEMU_VNC"); vnc != "" {
 		args = append(args, "-vnc", vnc)
 	}
@@ -258,17 +265,16 @@ func runPrepareVM(goarch, layer, vars, seedImg string) error {
 // seed it cannot be NVMe: after sysprep /generalize, OOBE looks for
 // unattend.xml on removable media only, so on a fixed disk it stops at the
 // interactive region screen.
-func windowsPrepareArgs(qarch, accel, layer, vars, seedImg string) []string {
+func windowsPrepareArgs(qarch, accel, firmware, layer, vars, seedImg string) []string {
 	return []string{
-		"-machine", fmt.Sprintf("virt,accel=%s", accel),
+		"-machine", machineArg(qarch, accel),
 		"-cpu", cpuForAccel(accel, qarch),
 		"-m", "4096",
 		"-smp", "4",
 		"-nodefaults",
 		"-display", "none",
 		"-device", "ramfb",
-		"-drive", fmt.Sprintf("if=pflash,format=raw,readonly=on,file=%s",
-			efiCodePath(qarch)),
+		"-drive", fmt.Sprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
 		"-drive", fmt.Sprintf("if=pflash,format=raw,file=%s", vars),
 		"-device", "qemu-xhci,id=xhci",
 		"-device", "usb-kbd,bus=xhci.0",

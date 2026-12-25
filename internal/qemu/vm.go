@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -14,8 +15,10 @@ import (
 
 // vmProcess wraps a running QEMU subprocess.
 type vmProcess struct {
-	cmd  *exec.Cmd
-	name string
+	cmd *exec.Cmd
+	// done is closed once the QEMU has ended and all it wrote is in console.
+	done    chan struct{}
+	console *console
 }
 
 // linkFD is the descriptor each QEMU has its end of the build's link at: the
@@ -33,38 +36,58 @@ func linkNetdev(id string) string {
 // own process group, inherits its end of the build's link at linkFD and
 // nothing else, and names the work directory by its pid file, so that its
 // command line names the work directory from its start whatever else it
-// boots from (reap finds the build's QEMUs by it).
+// boots from (reap finds the build's QEMUs by it). What the VM's serial
+// console and the QEMU itself write goes to startQEMU's console.
 func (d *Driver) qemuCommand(binary, name, workDir string, end *os.File,
 	args []string) *exec.Cmd {
 	args = append(args, "-pidfile", filepath.Join(workDir, name+".pid"))
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = workDir
-	cmd.Stdout = d.vmOutput()
-	cmd.Stderr = d.vmOutput()
 	cmd.ExtraFiles = []*os.File{end}
 	cmd.SysProcAttr = procGroupAttr()
 	return cmd
 }
 
-// startQEMU starts cmd and then closes the end of the link it handed over,
-// so that the QEMU alone holds it.
-func startQEMU(cmd *exec.Cmd, name string) (*vmProcess, error) {
+// startQEMU starts cmd, its output going to out, and then closes the end of
+// the link it handed over, so that the QEMU alone holds it. log, when not
+// nil, is a file out writes to, closed once the QEMU has ended.
+func startQEMU(cmd *exec.Cmd, name string, out *console, log *os.File) (*vmProcess, error) {
+	cmd.Stdout, cmd.Stderr = out, out
 	err := cmd.Start()
 	for _, f := range cmd.ExtraFiles {
 		_ = f.Close()
 	}
 	if err != nil {
+		log.Close()
 		return nil, fmt.Errorf("starting %s QEMU: %w", name, err)
 	}
-	return &vmProcess{cmd: cmd, name: name}, nil
+	p := &vmProcess{cmd: cmd, console: out, done: make(chan struct{})}
+	go func() {
+		_ = cmd.Wait() // how it ended is in cmd.ProcessState
+		out.close()
+		log.Close()
+		close(p.done)
+	}()
+	return p, nil
 }
 
+// startRelayVM starts the relay VM's QEMU, its console kept in relay.log
+// (LINUXVM-21) with the claim token replaced.
 func (d *Driver) startRelayVM(relay relayBoot, claimPort int) (*vmProcess, error) {
-	return startQEMU(d.relayVMCommand(relay, claimPort), "relay")
+	log, err := openRelayLog(relay.logDir)
+	if err != nil {
+		return nil, err
+	}
+	return startQEMU(d.relayVMCommand(relay, claimPort), "relay",
+		newConsole(relay.token, log, d.vmOutput()), log)
 }
 
-// relayVMCommand is the relay VM's QEMU: the relay's end of the build's link,
-// and user networking as its upstream.
+// relayVMCommand is the relay VM's QEMU, booting the release's kernel and
+// initramfs as their shape says (LINUXVM-7 to LINUXVM-12 and LINUXVM-25). Its
+// first NIC, the image's eth0, is the relay's end of the build's link, and
+// its second user networking, its upstream, addressed by DHCP (no
+// warden.net). With -no-reboot and panic=-1 a panic or a reset ends the QEMU:
+// a machine that booted again could be claimed twice with one token.
 func (d *Driver) relayVMCommand(relay relayBoot, claimPort int) *exec.Cmd {
 	arch := hostQEMUArch()
 	accel := d.detectAccel()
@@ -76,13 +99,14 @@ func (d *Driver) relayVMCommand(relay relayBoot, claimPort int) *exec.Cmd {
 	userNet := fmt.Sprintf(
 		"user,id=usernet,restrict=off,hostfwd=tcp:127.0.0.1:%d-:%d",
 		claimPort, relaycfg.DefaultPort)
-	cmdline := consoleArg(arch) + " warden.net=dhcp warden.claim_token=" + relay.token
+	cmdline := consoleArg(arch) + " panic=-1 warden.claim_token=" + relay.token
 
 	args := []string{
-		"-machine", fmt.Sprintf("virt,accel=%s", accel),
+		"-machine", machineArg(arch, accel),
 		"-cpu", cpuForAccel(accel, arch),
-		"-m", "512",
-		"-smp", "2",
+		"-m", strconv.Itoa(relay.size.MemoryMiB),
+		"-smp", strconv.Itoa(relay.size.CPUs),
+		"-no-reboot",
 		"-nodefaults",
 		"-display", "none",
 		"-chardev", "stdio,id=ser0",
@@ -107,6 +131,7 @@ type buildVMConfig struct {
 
 	// Disk image boot (production path)
 	DiskImage string
+	Firmware  string // UEFI firmware (efiFirmware)
 	SeedISO   string // cloud-init NoCloud ISO (Linux); FAT seed image (Win)
 
 	// Windows guests need the same device model as image prep: NVMe OS disk,
@@ -133,7 +158,8 @@ type buildVMConfig struct {
 
 func (d *Driver) startBuildVM(cfg *buildVMConfig, workDir string,
 	end *os.File) (*vmProcess, error) {
-	return startQEMU(d.buildVMCommand(cfg, workDir, end), "build")
+	return startQEMU(d.buildVMCommand(cfg, workDir, end), "build",
+		newConsole("", d.vmOutput()), nil)
 }
 
 // buildVMCommand is the build VM's QEMU: its one network is the build's end
@@ -148,7 +174,7 @@ func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string,
 	relayNet := linkNetdev("relaynet")
 
 	args := []string{
-		"-machine", fmt.Sprintf("virt,accel=%s", accel),
+		"-machine", machineArg(cfg.Arch, accel),
 		"-cpu", cpuForAccel(accel, cfg.Arch),
 		"-m", fmt.Sprintf("%d", cfg.MemoryMB),
 		"-smp", fmt.Sprintf("%d", cfg.CPUs),
@@ -165,7 +191,7 @@ func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string,
 		args = append(args,
 			"-device", "ramfb",
 			"-drive", fmt.Sprintf(
-				"if=pflash,format=raw,readonly=on,file=%s", efiCodePath(cfg.Arch)),
+				"if=pflash,format=raw,readonly=on,file=%s", cfg.Firmware),
 			"-drive", fmt.Sprintf("if=pflash,format=raw,file=%s", cfg.VarsFD),
 			"-device", "qemu-xhci,id=xhci",
 			"-device", "usb-kbd,bus=xhci.0",
@@ -192,7 +218,7 @@ func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string,
 			"file=%s,format=qcow2,if=virtio", cfg.DiskImage)
 		args = append(args,
 			"-drive", drive,
-			"-bios", efiCodePath(cfg.Arch),
+			"-bios", cfg.Firmware,
 		)
 		if cfg.SeedISO != "" {
 			args = append(args,
@@ -224,16 +250,11 @@ func (p *vmProcess) stop() {
 		return
 	}
 	_ = p.cmd.Process.Signal(syscall.SIGTERM)
-	done := make(chan struct{})
-	go func() {
-		_ = p.cmd.Wait()
-		close(done)
-	}()
 	select {
-	case <-done:
+	case <-p.done:
 	case <-time.After(5 * time.Second):
 		_ = p.cmd.Process.Kill()
-		<-done
+		<-p.done
 	}
 }
 
@@ -260,48 +281,27 @@ func consoleArg(arch string) string {
 	return "console=ttyAMA0"
 }
 
+// machineArg is QEMU's machine for a guest of arch, the host's: virt on
+// arm64 and q35 on x86-64, for every VM the driver boots.
+func machineArg(arch, accel string) string {
+	machine := "virt"
+	if arch == "x86_64" {
+		machine = "q35"
+	}
+	return machine + ",accel=" + accel
+}
+
+// cpuForAccel is the CPU model: the host's own under HVF and KVM, else one
+// QEMU emulates. qemu64 is left for WHPX alone, which a Windows image prepare
+// may still run on.
 func cpuForAccel(accel, arch string) string {
 	switch {
-	case accel == "hvf" && arch == "aarch64":
-		return "host"
-	case accel == "kvm":
+	case accel == "hvf" || accel == "kvm":
 		return "host"
 	case arch == "aarch64":
 		return "cortex-a72"
-	case arch == "x86_64":
+	case arch == "x86_64" && accel == "whpx":
 		return "qemu64"
-	default:
-		return "max"
 	}
-}
-
-func efiCodePath(arch string) string {
-	switch arch {
-	case "aarch64":
-		candidates := []string{
-			"/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
-			"/usr/share/qemu/edk2-aarch64-code.fd",
-			"/usr/share/OVMF/AAVMF_CODE.fd",
-		}
-		for _, p := range candidates {
-			if _, err := os.Stat(p); err == nil {
-				return p
-			}
-		}
-		return "edk2-aarch64-code.fd"
-	case "x86_64":
-		candidates := []string{
-			"/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
-			"/usr/share/qemu/edk2-x86_64-code.fd",
-			"/usr/share/OVMF/OVMF_CODE.fd",
-		}
-		for _, p := range candidates {
-			if _, err := os.Stat(p); err == nil {
-				return p
-			}
-		}
-		return "edk2-x86_64-code.fd"
-	default:
-		return ""
-	}
+	return "max"
 }

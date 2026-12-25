@@ -35,10 +35,11 @@ func writeFile(t *testing.T, p, body string) {
 
 func TestWindowsPrepareArgsHaveNoNetwork(t *testing.T) {
 	args := strings.Join(
-		windowsPrepareArgs("aarch64", "hvf", "/l.qcow2", "/v.fd", "/s.img"), " ")
+		windowsPrepareArgs("aarch64", "hvf", "/c.fd", "/l.qcow2", "/v.fd", "/s.img"), " ")
 	for _, want := range []string{
 		"-nic none",
 		"file=/l.qcow2,format=qcow2",
+		"if=pflash,format=raw,readonly=on,file=/c.fd",
 		"if=pflash,format=raw,file=/v.fd",
 		"if=none,id=seed,format=raw,file=/s.img",
 		// OOBE reads unattend.xml from removable media only.

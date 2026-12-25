@@ -144,6 +144,13 @@ func InstallWindowsImage(m *WindowsMedia, opts WindowsPrepOptions) (string, erro
 	if _, err := exec.LookPath("qemu-img"); err != nil {
 		return "", fmt.Errorf("qemu-img not found in PATH: %w", err)
 	}
+	if err := d.checkKVM(); err != nil {
+		return "", err
+	}
+	codeFD, err := efiFirmware(qarch)
+	if err != nil {
+		return "", err
+	}
 	accel := d.detectAccel()
 
 	imagesDir := filepath.Join(driver.CacheDir(), "images")
@@ -164,7 +171,6 @@ func InstallWindowsImage(m *WindowsMedia, opts WindowsPrepOptions) (string, erro
 
 	// Writable UEFI vars (per-image copy) so the boot entry persists across
 	// the install's several reboots; fall back to read-only -bios.
-	codeFD := efiCodePath(qarch)
 	varsFD := ""
 	if tmpl := efiVarsPath(qarch); tmpl != "" {
 		varsFD = filepath.Join(imagesDir, "windows-"+arch+"-vars.fd")
@@ -210,7 +216,7 @@ func InstallWindowsImage(m *WindowsMedia, opts WindowsPrepOptions) (string, erro
 		defer close(driveDone)
 		driveWindowsInstall(ctx, qmpSock)
 	}()
-	err := cmd.Wait()
+	err = cmd.Wait()
 	cancel()
 	<-driveDone
 	_ = os.Remove(qmpSock)
@@ -368,7 +374,7 @@ func windowsInstallArgs(
 	qarch, accel, base, codeFD, varsFD string, m *WindowsMedia,
 ) []string {
 	args := []string{
-		"-machine", fmt.Sprintf("virt,accel=%s", accel),
+		"-machine", machineArg(qarch, accel),
 		"-cpu", cpuForAccel(accel, qarch),
 		"-m", "8192",
 		"-smp", "8",

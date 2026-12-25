@@ -329,6 +329,7 @@ func fakeDisk(t *testing.T) {
 // absolute, ./, ../ and .x alike, the same verdict, the same build VM
 // command line, and the same message but for the source it names.
 func TestHostPathFromIsImage(t *testing.T) {
+	haveFirmware(t)
 	fakeDisk(t)
 	lis := listen(t)
 	sound := func(t *testing.T, dir string) string {

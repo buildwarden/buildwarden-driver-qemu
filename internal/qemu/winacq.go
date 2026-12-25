@@ -137,17 +137,7 @@ func InstallWindowsImage(m *WindowsMedia, opts WindowsPrepOptions) (string, erro
 	qarch := qemuArchOf(arch)
 
 	d := &Driver{}
-	binary := d.qemuBinary(qarch)
-	if _, err := exec.LookPath(binary); err != nil {
-		return "", fmt.Errorf("qemu binary %s not found in PATH: %w", binary, err)
-	}
-	if _, err := exec.LookPath("qemu-img"); err != nil {
-		return "", fmt.Errorf("qemu-img not found in PATH: %w", err)
-	}
-	if err := d.checkKVM(); err != nil {
-		return "", err
-	}
-	codeFD, err := efiFirmware(qarch)
+	binary, codeFD, err := d.installTools(qarch)
 	if err != nil {
 		return "", err
 	}
@@ -232,6 +222,24 @@ func InstallWindowsImage(m *WindowsMedia, opts WindowsPrepOptions) (string, erro
 		return "", err
 	}
 	return base, nil
+}
+
+// installTools finds what an install VM of qarch needs on this host: QEMU,
+// whose path it returns with the UEFI firmware's, qemu-img, and KVM when the
+// host has it.
+func (d *Driver) installTools(qarch string) (binary, codeFD string, err error) {
+	binary = d.qemuBinary(qarch)
+	if _, err := exec.LookPath(binary); err != nil {
+		return "", "", fmt.Errorf("qemu binary %s not found in PATH: %w", binary, err)
+	}
+	if _, err := exec.LookPath("qemu-img"); err != nil {
+		return "", "", fmt.Errorf("qemu-img not found in PATH: %w", err)
+	}
+	if err := d.checkKVM(); err != nil {
+		return "", "", err
+	}
+	codeFD, err = efiFirmware(qarch)
+	return binary, codeFD, err
 }
 
 // driveWindowsInstall connects to the install VM's QMP socket and performs the

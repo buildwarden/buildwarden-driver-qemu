@@ -219,8 +219,8 @@ func (d *Driver) runVMs(ctx context.Context, host driver.Host, req *driver.Build
 // forwarded claim port, returning the running relay process once warden has
 // claimed it. Until then it watches the relay VM: one that ends by itself, as
 // when its boot stops, is reported at once with what its console said last,
-// and warden cancels the claim (DRV-48). On a claim failure it stops the relay before returning, so the
-// caller only needs to defer stop on success.
+// and warden cancels the claim (DRV-48). On a claim failure it stops the
+// relay before returning, so the caller only needs to defer stop on success.
 func (d *Driver) startAndClaimRelay(ctx context.Context, host driver.Host,
 	req *driver.BuildRequest, relay relayBoot) (*vmProcess, error) {
 	claimPort, err := driver.FreeLoopbackPort()

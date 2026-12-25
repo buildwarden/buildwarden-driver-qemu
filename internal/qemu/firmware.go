@@ -17,12 +17,14 @@ var firmwarePaths = map[string][]string{
 		"/usr/share/qemu/edk2-aarch64-code.fd",
 		"/usr/share/AAVMF/AAVMF_CODE.fd", // Debian, Ubuntu: qemu-efi-aarch64
 		"/usr/share/OVMF/AAVMF_CODE.fd",
+		"/usr/share/edk2/aarch64/QEMU_EFI.fd", // Fedora: edk2-aarch64
 	},
 	"x86_64": {
 		"/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
 		"/usr/share/qemu/edk2-x86_64-code.fd",
 		"/usr/share/ovmf/OVMF.fd", // Debian, Ubuntu: ovmf
 		"/usr/share/OVMF/OVMF_CODE.fd",
+		"/usr/share/edk2/ovmf/OVMF_CODE.fd", // Fedora: edk2-ovmf
 	},
 }
 

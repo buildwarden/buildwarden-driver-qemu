@@ -17,25 +17,26 @@ the order of the phases:
 - `cmd/warden-driver-qemu`: the driver, a binary `warden` runs through the
   driver contract, built on the kit;
 - `internal/qemu`: its code, with its tests;
-- `tools/build-vm`: the script that builds the direct-boot build VM's
-  initramfs, and `tools/win-image-prep`: notes on the Windows install media;
+- `tools/build-vm`: the script that builds the direct-boot build VM's kernel
+  and initramfs, and `tools/win-image-prep`: notes on the Windows install media;
 - `tools/build-link`: `make build-link`, the native proof of the build link
   ([The build link](docs/driver.md#the-build-link));
 - `docs/`: the [driver's guide](docs/driver.md) and its
   [installation](docs/installation.md).
 
 `go.mod` requires `github.com/buildwarden/buildwarden` at a commit, the kit
-pin. `warden`, the Go relay, `warden-io`, the relay VM's scripts and the
-contract's conformance suite are taken from that pin too, never from a
-checkout.
+pin. `warden`, `warden-io` and the contract's conformance suite are taken
+from that pin too, never from a checkout. The relay is a release of
+[`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay),
+which the driver downloads ([The relay](docs/driver.md#the-relay)).
 
 ## Building
 
-On a macOS or Linux arm64 host with QEMU and Go:
+On an arm64 Mac, or an x86-64 or arm64 Linux host, with QEMU and Go:
 
 ```sh
 make build    # dist/: warden-driver-qemu, warden, the guest binaries
-make assets   # dist/: the relay VM's kernel and initramfs, the build VM's initramfs
+make assets   # dist/: the build VM's kernel and initramfs
 make test
 make lint
 make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"

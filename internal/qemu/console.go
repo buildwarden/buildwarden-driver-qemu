@@ -97,25 +97,20 @@ func (c *console) close() {
 }
 
 // lastLines are the console's last lines, safe to print in one line. A kernel
-// that panicked says why and then prints a trace that would push the reason
-// out, so the lines then start at the panic's.
+// that panicked prints a trace after it says why, which would push the reason
+// out, so the lines then end at the panic's.
 func (c *console) lastLines() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var lines []string
-	panicked := -1
 	for _, l := range strings.Split(string(c.tail), "\n") {
 		if l = strings.TrimSpace(l); l == "" {
 			continue
 		}
-		if strings.Contains(l, "Kernel panic - not syncing") {
-			panicked = len(lines)
-		}
 		lines = append(lines, driver.EscapeOutside(l))
+		if strings.Contains(l, "Kernel panic - not syncing") {
+			break
+		}
 	}
-	first := max(0, len(lines)-consoleLines)
-	if panicked >= 0 && panicked < first {
-		first = panicked
-	}
-	return lines[first:min(len(lines), first+consoleLines)]
+	return lines[max(0, len(lines)-consoleLines):]
 }

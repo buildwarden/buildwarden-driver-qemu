@@ -154,6 +154,20 @@ func argOf(args []string, name string) string {
 	return ""
 }
 
+// A disk image's firmware is read-only flash on x86-64, where -bios would
+// refuse QEMU's own, and -bios on arm64.
+func TestDiskFirmware(t *testing.T) {
+	d := &Driver{Accel: "tcg", QEMUBinary: "qemu-system-test"}
+	for arch, want := range map[string]string{"aarch64": "-bios /c.fd",
+		"x86_64": "-drive if=pflash,format=raw,readonly=on,file=/c.fd"} {
+		args := devices(d.buildVMCommand(&buildVMConfig{Arch: arch, DiskImage: "/d.qcow2",
+			Firmware: "/c.fd"}, "/w", os.NewFile(101, "build link")).Args)
+		if !slices.Contains(args, want) || strings.Count(strings.Join(args, " "), "/c.fd") != 1 {
+			t.Errorf("%s: %q has no %q", arch, args, want)
+		}
+	}
+}
+
 // The relay VM boots the release's files as their shape says: its first NIC
 // on the relay's end of the link, its second the user network, whose only
 // host port is the claim port on loopback, and virtio-rng; a panic or a reset

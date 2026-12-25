@@ -56,7 +56,7 @@ func TestConsoleOutlivesAnOutput(t *testing.T) {
 }
 
 // The last lines are the image's reason, printable; a kernel's panic is
-// given from the line that says why, not by the end of its trace.
+// given by the lines that end with why, not by the end of its trace.
 func TestConsoleLastLines(t *testing.T) {
 	trace := strings.Repeat("[1.4]  some_function+0x1/0x2\r\n", 25)
 	for _, tc := range []struct{ name, in, want string }{
@@ -67,8 +67,8 @@ func TestConsoleLastLines(t *testing.T) {
 				`[1.8] ACPI: PM: S5|[1.9] reboot: Power \x1b[1mdown`},
 		{"a panic", strings.Repeat("boot\n", 3000) + "[1.3] No filesystem\n" +
 			"[1.3] Kernel panic - not syncing: VFS: Unable to mount root fs\r\n" + trace,
-			"[1.3] Kernel panic - not syncing: VFS: Unable to mount root fs" +
-				strings.Repeat("|[1.4]  some_function+0x1/0x2", 4)},
+			"boot|boot|boot|[1.3] No filesystem|" +
+				"[1.3] Kernel panic - not syncing: VFS: Unable to mount root fs"},
 		{"nothing", "", ""},
 	} {
 		c := newConsole("t0ken")

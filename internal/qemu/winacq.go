@@ -170,7 +170,7 @@ func InstallWindowsImage(m *WindowsMedia, opts WindowsPrepOptions) (string, erro
 	}
 
 	// Writable UEFI vars (per-image copy) so the boot entry persists across
-	// the install's several reboots; fall back to read-only -bios.
+	// the install's several reboots; fall back to the code alone.
 	varsFD := ""
 	if tmpl := efiVarsPath(qarch); tmpl != "" {
 		varsFD = filepath.Join(imagesDir, "windows-"+arch+"-vars.fd")
@@ -391,14 +391,14 @@ func windowsInstallArgs(
 		"-nic", "none",
 		"-device", "virtio-rng-pci",
 	}
-	// Firmware: pflash code (ro) + writable vars, else read-only -bios.
+	// Firmware: pflash code (ro) + writable vars, else the code alone.
 	if varsFD != "" {
 		args = append(args,
 			"-drive", fmt.Sprintf("if=pflash,format=raw,readonly=on,file=%s", codeFD),
 			"-drive", fmt.Sprintf("if=pflash,format=raw,file=%s", varsFD),
 		)
 	} else {
-		args = append(args, "-bios", codeFD)
+		args = append(args, firmwareArgs(qarch, codeFD)...)
 	}
 	// Install ISO, virtio-win drivers, and the answer ISO as USB CD-ROMs. Each
 	// gets a device id (usbcd0..2) so the control channel can eject the bootable

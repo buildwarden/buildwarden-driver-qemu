@@ -216,10 +216,8 @@ func (d *Driver) buildVMCommand(cfg *buildVMConfig, workDir string,
 	} else if cfg.DiskImage != "" {
 		drive := fmt.Sprintf(
 			"file=%s,format=qcow2,if=virtio", cfg.DiskImage)
-		args = append(args,
-			"-drive", drive,
-			"-bios", cfg.Firmware,
-		)
+		args = append(append(args, "-drive", drive),
+			firmwareArgs(cfg.Arch, cfg.Firmware)...)
 		if cfg.SeedISO != "" {
 			args = append(args,
 				"-drive", fmt.Sprintf(

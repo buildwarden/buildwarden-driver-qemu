@@ -26,11 +26,13 @@ type setup struct {
 	hashes         map[string]string
 	whyNot         map[string]string
 	whyNoB         string
+	whyNoAllow     string
 	refusalsHeld   bool
 	configurations []config
 }
 
-// run runs every case in every configuration, then each refusal.
+// run runs every case in every configuration, then the upstream-allow
+// configuration's, then each refusal.
 func (p *prog) run() {
 	s := p.prepare()
 	for _, cfg := range s.configurations {
@@ -44,6 +46,7 @@ func (p *prog) run() {
 		p.printIn(cfg.name, line{id: "4", what: case4, result: notApplicable,
 			detail: "by construction (DRV-80)"})
 	}
+	p.caseAllow(s)
 	if !s.refusalsHeld {
 		p.refusals(s, "", "the cached configuration's build B did not run")
 	}
@@ -60,6 +63,7 @@ func (p *prog) prepare() *setup {
 	s.configurations = []config{{name: "direct"}, {name: "cached", from: catalogImage,
 		blocks: 2}, {name: "image", blocks: 2}, {name: "from-path", blocks: 2}}
 	all := func(why string) {
+		s.whyNoAllow = why
 		for _, c := range s.configurations {
 			if s.whyNot[c.name] == "" {
 				s.whyNot[c.name] = why
@@ -283,7 +287,7 @@ func (p *prog) caseLink(s *setup, cfg config) {
 	p.printIn(cfg.name, judgeRelay(relayChecks(), resA, ledger, valid)...)
 	p.printIn(cfg.name, judgeGuest(resA.Guest, cfg.blocks)...)
 	p.printIn(cfg.name, judgeLink(linkChecks(w), resA, ledger)...)
-	p.printIn(cfg.name, judgeHits(hits, w))
+	p.printIn(cfg.name, judgeHits(hits, w, carriedHosts(cs)))
 	const own = "while both run, no socket file is in either work directory, and each " +
 		"QEMU alone holds its end of its pair"
 	if whyNoB != "" {
@@ -295,6 +299,46 @@ func (p *prog) caseLink(s *setup, cfg config) {
 	}
 	p.printIn(cfg.name, verdict("2", own, holders),
 		judgeMarkers("build A sees nothing build B wrote before it started", resB, resA))
+}
+
+// allowConfig is the name of the configuration that sets [vm] upstream_allow.
+const allowConfig = "upstream-allow"
+
+// caseAllow is case 2 in the configuration that sets [vm] upstream_allow to
+// the host's loopback, on direct boot, through the relay alone: what the key
+// changes is the relay's, not the link's.
+func (p *prog) caseAllow(s *setup) {
+	const what = "the relay carries what upstream_allow lists, and nothing else private"
+	if s.whyNoAllow != "" {
+		p.printIn(allowConfig, notRun("2", what, s.whyNoAllow))
+		return
+	}
+	file := filepath.Join(p.out, "upstream-allow.toml")
+	err := os.WriteFile(file, []byte("[vm]\nupstream_allow = [\""+allowed+"\"]\n"), 0o644)
+	if err != nil {
+		p.printIn(allowConfig, notRun("2", what, err.Error()))
+		return
+	}
+	cs := allowChecks(s.w)
+	spec := report.Spec{}
+	for _, c := range cs {
+		spec.Targets = append(spec.Targets, c.t)
+	}
+	before := len(p.lis.seen())
+	res, ok, r := p.build("build", config{name: allowConfig}, spec, "--config", file,
+		"--timeout", "30m")
+	if !ok {
+		p.printIn(allowConfig, notRun("2", what, fmt.Sprintf(
+			"the build (exit %d) has no probe result: see %s", exitOf(r), dirOf(r))))
+		return
+	}
+	ledger, valid := p.inspect("inspect-"+allowConfig, r.output())
+	if !valid {
+		p.printIn(allowConfig, verdict("2", what, []string{
+			"warden inspect does not verify its ledger"}))
+	}
+	p.printIn(allowConfig, judgeLink(cs, res, ledger)...)
+	p.printIn(allowConfig, judgeHits(p.lis.seen()[before:], s.w, carriedHosts(cs)))
 }
 
 func (p *prog) stopHolder() {

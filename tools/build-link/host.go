@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -19,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // cmdEnv runs args with env added to the program's environment and keeps its
@@ -183,6 +186,8 @@ func (l *listeners) add(h hit) {
 	l.mu.Unlock()
 }
 
+// acceptTCP answers every connection, so that a target the relay carries is
+// told from one it refuses by more than the connection.
 func (l *listeners) acceptTCP(t net.Listener) {
 	for {
 		c, err := t.Accept()
@@ -190,8 +195,20 @@ func (l *listeners) acceptTCP(t net.Listener) {
 			return
 		}
 		l.add(hit{"tcp", c.LocalAddr().String(), c.RemoteAddr().String()})
-		c.Close()
+		go answer(c)
 	}
+}
+
+// answer reads one request and answers it with listenerStatus.
+func answer(c net.Conn) {
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	req, err := http.ReadRequest(bufio.NewReader(c))
+	if err != nil {
+		return
+	}
+	req.Body.Close()
+	fmt.Fprintf(c, "HTTP/1.1 %d No Content\r\nConnection: close\r\n\r\n", listenerStatus)
 }
 
 func (l *listeners) readUDP(u net.PacketConn) {

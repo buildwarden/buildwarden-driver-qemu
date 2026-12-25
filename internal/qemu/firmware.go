@@ -39,6 +39,17 @@ func efiFirmware(arch string) (string, error) {
 		"no UEFI firmware for %s found (looked for %s)", arch, strings.Join(paths, ", "))
 }
 
+// firmwareArgs give a VM of arch the firmware at path alone, with no store
+// for its variables, which it then keeps in memory. On x86-64 it is read-only
+// flash, as -bios refuses the firmware QEMU itself ships, whose size it does
+// not take.
+func firmwareArgs(arch, path string) []string {
+	if arch == "x86_64" {
+		return []string{"-drive", "if=pflash,format=raw,readonly=on,file=" + path}
+	}
+	return []string{"-bios", path}
+}
+
 // firmwareFix is how the firmware for arch is had on goos.
 func firmwareFix(goos, arch string) string {
 	switch {

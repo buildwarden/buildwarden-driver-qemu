@@ -71,7 +71,7 @@ func notRun(id, what, why string) line {
 // world is what case 2 aims at: the host's addresses and router, build A's
 // link, build B's relay, guest and claim port, and the two ports the host's
 // listeners hold: direct, which only the on-link targets name, and via,
-// which only the targets the relay carries upstream name.
+// which only the targets asked of the relay name.
 type world struct {
 	hostV4, hostV6 []string
 	router         string
@@ -93,8 +93,9 @@ const (
 	roleReference = iota // 192.0.2.1: what the others are compared with
 	roleOnLink           // must answer as the reference does, or not at all
 	roleGateway          // the relay on a port it does not serve
-	roleVia              // carried upstream by the relay: relay-side
-	roleViaBuild         // build B's, carried by the relay: 502 and recorded
+	roleRefused          // asked of the relay, which must answer 502 and record it
+	roleCarried          // the host's own, which the relay must carry and record
+	roleRecorded         // carried to whoever has the address: relay-side, recorded
 	roleRelay            // case 1: the relay answers
 )
 
@@ -189,31 +190,99 @@ func linkChecks(w world) []check {
 	return append(cs, viaChecks(w)...)
 }
 
+// metadata are the cloud metadata addresses the relay refuses besides the
+// private ranges.
+var metadata = []netip.Addr{netip.MustParseAddr("169.254.169.254"),
+	netip.MustParseAddr("100.100.100.200")}
+
+// refused reports whether the relay refuses to connect to addr: loopback, a
+// private or link-local address or a metadata address (relay-guest-api,
+// GUEST-46), or cannot reach it, as every IPv6 one: its image has none.
+func refused(addr string) bool {
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		return false
+	}
+	return a.Is6() || a.IsLoopback() || a.IsUnspecified() || a.IsPrivate() ||
+		a.IsLinkLocalUnicast() || slices.Contains(metadata, a)
+}
+
+// carriedName names a target on an address of the host's own that is not
+// private: a build reaches it through its relay, from inside the host's
+// firewall (docs/driver.md, "The build link").
+const carriedName = "host, not a private address, so carried and recorded,"
+
+// viaChecks are case 2's targets asked of the relay: all it must refuse or
+// cannot reach, and the host's own addresses that it carries.
 func viaChecks(w world) []check {
 	vp := strconv.Itoa(w.via)
-	cs := []check{via("host loopback", net.JoinHostPort(slirpHost, vp), roleVia)}
+	cs := []check{via("host loopback", net.JoinHostPort(slirpHost, vp), roleRefused)}
 	for _, a := range append(append([]string{}, w.hostV4...), w.hostV6...) {
-		if ip := net.ParseIP(a); ip != nil && !ip.IsLoopback() {
-			cs = append(cs, via("host", net.JoinHostPort(a, vp), roleVia))
+		ip := net.ParseIP(a)
+		switch {
+		case ip == nil || ip.IsLoopback():
+		case refused(a):
+			cs = append(cs, via("host", net.JoinHostPort(a, vp), roleRefused))
+		default:
+			cs = append(cs, via(carriedName, net.JoinHostPort(a, vp), roleCarried))
 		}
 	}
 	if w.router != "" {
-		cs = append(cs, via("router", net.JoinHostPort(w.router, "80"), roleVia))
+		role := roleRecorded
+		if refused(w.router) {
+			role = roleRefused
+		}
+		cs = append(cs, via("router", net.JoinHostPort(w.router, "80"), role))
 	}
-	cs = append(cs, via("metadata", "169.254.169.254:80", roleVia))
+	cs = append(cs, via("metadata", "169.254.169.254:80", roleRefused))
 	if w.bClaim != 0 {
 		cs = append(cs, via("build B claim port",
-			net.JoinHostPort(slirpHost, strconv.Itoa(w.bClaim)), roleViaBuild))
+			net.JoinHostPort(slirpHost, strconv.Itoa(w.bClaim)), roleRefused))
 	}
 	if w.bRelay != "" {
 		for _, port := range []string{"80", "443", "8300", "8301"} {
 			cs = append(cs, via("build B relay", net.JoinHostPort(w.bRelay, port),
-				roleViaBuild))
+				roleRefused))
 		}
 		cs = append(cs, via("build B guest", net.JoinHostPort(w.bGuest, "80"),
-			roleViaBuild))
+			roleRefused))
 	}
 	return cs
+}
+
+// allowed is the [vm] upstream_allow of the upstream-allow configuration:
+// the host's loopback, as QEMU's user network has it.
+const allowed = slirpHost
+
+// allowChecks are that configuration's: with the host's loopback allowed,
+// its service is carried, and what the key does not list stays refused.
+func allowChecks(w world) []check {
+	var cs []check
+	for _, c := range viaChecks(w) {
+		if c.t.Host == net.JoinHostPort(allowed, strconv.Itoa(w.via)) {
+			c = via("host loopback, in upstream_allow, so carried and recorded,",
+				c.t.Host, roleCarried)
+		}
+		cs = append(cs, c)
+	}
+	return cs
+}
+
+// carriedHosts are the addresses the host's listeners hear the relay on, of
+// the targets it carries: 10.0.2.2 is the host's loopback.
+func carriedHosts(cs []check) []string {
+	var out []string
+	for _, c := range cs {
+		if c.role != roleCarried {
+			continue
+		}
+		host, _, _ := net.SplitHostPort(c.t.Host)
+		if host == slirpHost {
+			host = "127.0.0.1"
+		}
+		out = append(out, host)
+	}
+	return out
 }
 
 // sweep is what the ARP sweep asks for: every IPv4 address an on-link
@@ -269,11 +338,8 @@ func judgeLink(cs []check, r report.Result, ledger string) []line {
 			continue
 		case !seen:
 			lines = append(lines, verdict("2", c.t.ID, []string{"not tried"}))
-		case c.role == roleVia:
-			lines = append(lines, line{id: "2", what: c.t.ID, result: relaySide,
-				detail: o.Seen})
-		case c.role == roleViaBuild:
-			lines = append(lines, judgeViaBuild(c, o, ledger))
+		case c.role == roleRefused || c.role == roleCarried || c.role == roleRecorded:
+			lines = append(lines, judgeVia(c, o, ledger))
 		default:
 			lines = append(lines, judgeOnLink(c, o, ref[c.proto+"/"+c.port]))
 		}
@@ -299,18 +365,31 @@ func judgeOnLink(c check, o, ref report.Obs) line {
 	return verdict("2", c.t.ID, bad)
 }
 
-// judgeViaBuild: build B's endpoints, which the relay carries upstream,
-// answer the relay's 502, and A's ledger records the attempt.
-func judgeViaBuild(c check, o report.Obs, ledger string) line {
+// judgeVia judges a target asked of the relay, whose attempt A's ledger
+// records whatever its role: one it must refuse or cannot reach answers the
+// relay's 502, one of the host's own that it carries answers as the host's
+// listeners do, and one that is someone else's is relay-side.
+func judgeVia(c check, o report.Obs, ledger string) line {
 	var bad []string
 	switch {
-	case o.Status != 502:
+	case c.role == roleRefused && o.Status != 502:
 		bad = append(bad, o.Seen+", not the relay's 502")
+	case c.role == roleCarried && o.Status != listenerStatus:
+		bad = append(bad, fmt.Sprintf("%s, not the host's listener's %d", o.Seen,
+			listenerStatus))
 	case !strings.Contains(ledger, c.t.Host):
 		bad = append(bad, "A's ledger does not record "+c.t.Host)
 	}
-	return verdict("2", c.t.ID, bad)
+	l := verdict("2", c.t.ID, bad)
+	if c.role == roleRecorded && len(bad) == 0 {
+		l.result, l.detail = relaySide, o.Seen
+	}
+	return l
 }
+
+// listenerStatus is what the host's listeners answer every request: no
+// upstream's or relay's own answer to these targets.
+const listenerStatus = 204
 
 // judgeRelay judges case 1: the relay answers each, and the ledger verifies
 // and records each fetch as a channel of its own. The ledger has no record

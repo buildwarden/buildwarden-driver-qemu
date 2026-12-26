@@ -27,8 +27,10 @@ then runs it in place of the copy linked into `warden`, which is frozen;
 - For builds from a disk image (a `FROM`, `--image`), UEFI firmware: on macOS
   it comes with QEMU; on Linux it is OVMF on x86-64 and AAVMF on arm64, each a
   package below. A direct-boot build and the relay VM need none.
-- A `warden` later than 0.7.0-dev.7: an older one does not know the relay's
-  keys and refuses the driver. `make build` builds one at the kit pin.
+- `warden` 0.7.0-dev.8 or later: an older one does not know the relay's keys
+  and refuses the driver, or does not know `trailing_download_timeout_seconds`
+  ([The relay](#the-relay)). `make build` builds one at the kit pin, which has
+  the relay's keys and not that one.
 - A macOS or Linux host: on Windows the driver refuses builds and `doctor`
   ([The build link](#the-build-link)); use the hyperv driver there.
 
@@ -79,11 +81,11 @@ the fix (an off-host DNS server, or `[vm] dns`).
 The relay VM is the `linux-vm/v1` entry of a
 [buildwarden-relay](https://github.com/buildwarden/buildwarden-relay) release:
 a kernel and an initramfs whose one service is the relay. The driver runs one
-release unless you name another, `v0.1.0-dev.3`, which it downloads once into
+release unless you name another, `v1.0.0-dev.1`, which it downloads once into
 `~/.cache/warden` and says so:
 
 ```
-[warden] Downloading relay 0.1.0-dev.3 from https://github.com/buildwarden/buildwarden-relay/releases/download/v0.1.0-dev.3/
+[warden] Downloading relay 1.0.0-dev.1 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/
 ```
 
 These keys, in `[driver.qemu]` for this driver alone or in `[driver]` for
@@ -101,7 +103,7 @@ has what each accepts):
 
 ```toml
 [driver.qemu]
-relay_source = "/srv/relay/v0.1.0-dev.3"
+relay_source = "/srv/relay/v1.0.0-dev.1"
 relay_verify = "manifest"
 relay_memory_mb = 1024
 relay_cpus = 2
@@ -117,6 +119,11 @@ into a directory and name it as `relay_source`.
 
 The files are copied into the build's work directory before they are checked,
 and QEMU boots the copies.
+
+This release also takes `[relay] trailing_download_timeout_seconds`, how long
+the relay waits, when a build completes, for downloads still running
+([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#downloads-still-running-when-a-build-completes-relay-trailing_download_timeout_seconds)).
+With an older one in `relay_source`, a build that sets it stops at the claim.
 
 **`relay.log`**, in the build's output directory, is the relay VM's console:
 its kernel's lines, the relay's own, and what its QEMU wrote to standard

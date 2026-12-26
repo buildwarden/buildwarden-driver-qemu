@@ -572,8 +572,12 @@ func (d *Driver) qemuBinary(arch string) string {
 	if d.QEMUBinary != "" {
 		return d.QEMUBinary
 	}
-	return fmt.Sprintf("qemu-system-%s", arch)
+	return qemuProgram(arch)
 }
+
+// qemuProgram is the name of QEMU's system emulator for arch, as QEMU names
+// it.
+func qemuProgram(arch string) string { return qemuPrefix + arch }
 
 func hostQEMUArch() string {
 	switch runtime.GOARCH {

@@ -27,10 +27,9 @@ then runs it in place of the copy linked into `warden`, which is frozen;
 - For builds from a disk image (a `FROM`, `--image`), UEFI firmware: on macOS
   it comes with QEMU; on Linux it is OVMF on x86-64 and AAVMF on arm64, each a
   package below. A direct-boot build and the relay VM need none.
-- `warden` 0.7.0-dev.8 or later: an older one does not know the relay's keys
-  and refuses the driver, or does not know `trailing_download_timeout_seconds`
-  ([The relay](#the-relay)). `make build` builds one at the kit pin, which has
-  the relay's keys and not that one.
+- `warden` later than 0.7.0-dev.8: that one and any older one refuse the
+  driver, whose `describe` states its host, its guests and the programs above
+  in fields they do not know. `make build` builds one at the kit pin.
 - A macOS or Linux host: on Windows the driver refuses builds and `doctor`
   ([The build link](#the-build-link)); use the hyperv driver there.
 

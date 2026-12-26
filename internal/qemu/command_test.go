@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +18,10 @@ import (
 	"github.com/buildwarden/buildwarden/driver/drivercmd"
 )
 
-// describe reports what the linked row reported, the driver repository's
-// bug address, and the commands the driver implements: no setup or clean.
+// describe states the platform this build is for, its two guests with the
+// host's architecture, Linux first, and the two programs it needs; and reports
+// the driver repository's bug address and the commands the driver implements:
+// no setup or clean.
 func TestDescribe(t *testing.T) {
 	desc, err := Command().Description()
 	if err != nil {
@@ -30,6 +33,9 @@ func TestDescribe(t *testing.T) {
 	}
 	var got struct {
 		Name, Version, Vendor string
+		Host                  string
+		Guests                []string
+		External              map[string]any
 		BugURL                string `json:"bug_url"`
 		Capabilities          map[string]any
 		Commands              []string
@@ -42,9 +48,22 @@ func TestDescribe(t *testing.T) {
 		got.BugURL != "https://github.com/buildwarden/buildwarden-driver-qemu/issues/new" {
 		t.Errorf("describe is %s", data)
 	}
-	wantCaps := map[string]any{"vm": true, "shell": false, "keep": "stopped",
-		"exited": false, "containerfile": "translate",
-		"guest_os": []any{"linux", "windows"}, "image_os": []any{"linux", "windows"},
+	// QEMU's own name of the architecture, written out here, so that a wrong
+	// mapping in the driver is caught.
+	emulator := map[string]string{"amd64": "qemu-system-x86_64",
+		"arm64": "qemu-system-aarch64"}[runtime.GOARCH]
+	wantGuests := []string{"vm:linux/" + runtime.GOARCH, "vm:windows/" + runtime.GOARCH}
+	wantExternal := map[string]any{"executables": []any{emulator, "qemu-img"},
+		"instructions": "https://github.com/buildwarden/buildwarden-driver-qemu/" +
+			"blob/main/docs/installation.md"}
+	if got.Host != runtime.GOOS+"/"+runtime.GOARCH ||
+		!reflect.DeepEqual(got.Guests, wantGuests) ||
+		!reflect.DeepEqual(got.External, wantExternal) {
+		t.Errorf("describe states host %s, guests %v, external %v; want guests %v, "+
+			"external %v", got.Host, got.Guests, got.External, wantGuests, wantExternal)
+	}
+	wantCaps := map[string]any{"shell": false, "keep": "stopped",
+		"exited": false, "containerfile": "translate", "image_os": []any{"linux", "windows"},
 		"default_image_os": "linux", "relay_shapes": []any{"linux-vm/v1"}}
 	if !reflect.DeepEqual(got.Capabilities, wantCaps) {
 		t.Errorf("capabilities %v, want %v", got.Capabilities, wantCaps)

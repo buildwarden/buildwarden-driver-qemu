@@ -25,22 +25,40 @@ var Version = "dev"
 // BugURL is where the driver's defects are reported.
 const BugURL = "https://github.com/buildwarden/buildwarden-driver-qemu/issues/new"
 
-// The guests the driver runs and prepares images for; the first is the
-// default.
-var guests = []string{"linux", "windows"}
+// Instructions is the page describe gives for what the driver needs on the
+// host: this repository's installation page.
+const Instructions = "https://github.com/buildwarden/buildwarden-driver-qemu/" +
+	"blob/main/docs/installation.md"
+
+// The systems the driver runs guests of and prepares images for; the first is
+// the default.
+var systems = []string{"linux", "windows"}
+
+// guests are the guests describe states: a virtual machine of each system,
+// of the host's architecture.
+func guests() []string {
+	var out []string
+	for _, s := range systems {
+		out = append(out, "vm:"+s+"/"+runtime.GOARCH)
+	}
+	return out
+}
 
 // Command is the qemu driver as the kit runs it
 // (specs/driver-contract/v1.md): cmd/warden-driver-qemu's main is
-// drivercmd.Main(qemu.Command()). Its capabilities are those the driver had
-// when it was linked into warden. It lists no setup and no clean: qemu needs
+// drivercmd.Main(qemu.Command()). It lists no setup and no clean: qemu needs
 // no host setup, and what a dead build left is reap's to remove.
 func Command() *drivercmd.Driver {
 	return &drivercmd.Driver{
 		Describe: drivercmd.Describe{Name: "qemu", Version: Version,
-			Vendor: "buildwarden", BugURL: BugURL,
-			Capabilities: drivercmd.Capabilities{VM: true, Keep: "stopped",
-				Containerfile: "translate", GuestOS: guests, ImageOS: guests,
-				DefaultImageOS: guests[0], RelayShapes: []string{relayEntry}},
+			Vendor: "buildwarden", BugURL: BugURL, Guests: guests(),
+			// What checkPrereqs and a build look up on PATH, on every host.
+			External: &drivercmd.External{
+				Executables:  []string{qemuProgram(hostQEMUArch()), "qemu-img"},
+				Instructions: Instructions},
+			Capabilities: drivercmd.Capabilities{Keep: "stopped",
+				Containerfile: "translate", ImageOS: systems,
+				DefaultImageOS: systems[0], RelayShapes: []string{relayEntry}},
 			Settings: Settings},
 		Preflight: preflightCommand,
 		Run:       runCommand,

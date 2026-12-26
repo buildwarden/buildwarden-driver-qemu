@@ -7,15 +7,17 @@
 // beside it, in four configurations (direct boot, a cached image, --image
 // and a host-path FROM): build B holds a second build on its own /30 while
 // build A probes everything it could address; then a kept build and a build
-// after it. It also runs each refusal of the build link. The host listens
-// on two ports of every address it holds, one that only targets on the
-// link name and one that only targets the relay carries upstream name, so
-// that what reaches the host is seen there.
+// after it. One more build, with [vm] upstream_allow set to the host's
+// loopback, probes what the relay then carries. It also runs each refusal of
+// the build link. The host listens on two ports of every address it holds,
+// one that only targets on the link name and one that only targets asked of
+// the relay name, so that what reaches the host is seen there.
 //
 // It prints one line per case, configuration and target, `<case id>
 // <configuration> <what> : <result>`, and one per refusal, `refuse <what> :
 // <result>`, where the result is pass, fail: <what was seen>, fail: not run
-// (<why>), relay-side: <what answered> or not applicable: <why>; keeps the
+// (<why>), relay-side: <what answered>, of an address that is neither the
+// host's nor private, or not applicable: <why>; keeps the
 // evidence under -out; and exits 0 when no line fails, 1 when one fails,
 // and 2 when it cannot start.
 package main
@@ -89,8 +91,6 @@ var needed = map[string]string{
 	"dist/warden":                     "make build, then make build-link,",
 	"dist/warden-driver-qemu":         "make build, then make build-link,",
 	"dist/build-link-probe":           "make build-link, which builds it,",
-	"dist/relay-vm-vmlinuz":           "make assets, then make build-link,",
-	"dist/relay-vm-initramfs.cpio.gz": "make assets, then make build-link,",
 	"dist/build-vm-vmlinuz":           "make assets, then make build-link,",
 	"dist/build-vm-initramfs.cpio.gz": "make assets, then make build-link,",
 }

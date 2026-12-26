@@ -86,7 +86,17 @@ type Device struct {
 	Vendor uint16 `json:"vendor,omitempty"`
 	Device uint16 `json:"device,omitempty"`
 	Class  uint32 `json:"class,omitempty"`
+	// SATA is, for a SATA controller alone, SATAEmpty when nothing hangs on
+	// it, else what does, or why the guest cannot tell.
+	SATA string `json:"sata,omitempty"`
 }
+
+// ClassSATA is the PCI base class and subclass of a SATA controller, and
+// SATAEmpty the Device.SATA of one with nothing on any port.
+const (
+	ClassSATA = 0x0106
+	SATAEmpty = "empty"
+)
 
 // Guest is what the guest itself shows.
 type Guest struct {

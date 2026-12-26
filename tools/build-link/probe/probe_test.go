@@ -4,10 +4,14 @@ package main
 
 import (
 	"encoding/binary"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/buildwarden/buildwarden-driver-qemu/tools/build-link/report"
 )
 
 func TestParseRoute(t *testing.T) {
@@ -27,6 +31,46 @@ func TestParseMounts(t *testing.T) {
 	got := parseMounts("proc /proc proc rw 0 0\nhost0 /mnt 9p rw 0 0\n")
 	if !slices.Equal(got, []string{"proc /proc", "9p /mnt"}) {
 		t.Errorf("parseMounts: %v", got)
+	}
+}
+
+// Only ports the driver looked at and found empty make a controller empty. The
+// tree and its kinds are what Linux 6.12 shows of q35's controller under QEMU
+// 8.2, with no drive, with -drive file=...,format=raw and with -device ide-cd.
+func TestSATAPorts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		driver bool
+		kinds  []string
+		want   string
+	}{
+		"empty":        {true, []string{"unknown", "unknown"}, report.SATAEmpty},
+		"disabled":     {true, []string{"none", "unknown"}, report.SATAEmpty},
+		"a disk":       {true, []string{"ata", "unknown"}, "dev1.0: ata"},
+		"a CD drive":   {true, []string{"unknown", "atapi"}, "dev2.0: atapi"},
+		"no driver":    {false, nil, "no driver is bound to it, so its ports cannot be seen"},
+		"no port seen": {true, nil, "its driver shows no ports"},
+	} {
+		dir := t.TempDir()
+		if tc.driver {
+			if err := os.Mkdir(filepath.Join(dir, "driver"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i, kind := range tc.kinds {
+			n := string(rune('1' + i))
+			dev := "dev" + n + ".0"
+			at := filepath.Join(dir, "ata"+n, "link"+n, dev, "ata_device", dev)
+			if err := os.MkdirAll(at, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(at, "class"), []byte(kind+"\n"),
+				0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := sataPorts(dir); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
 	}
 }
 

@@ -16,6 +16,15 @@ const (
 	virtioRNG   = 4
 )
 
+// machineDevices are the PCI functions, as vendor and device, that are part of
+// QEMU's q35 board, which x86-64 guests run on and -nodefaults leaves: its
+// SATA controller and its SMBus. The board gives neither a backend on the host,
+// but a drive can be put on the controller (it is where q35 puts one that names
+// no interface), so the check holds only where the probe saw every port empty
+// (report.Device's SATA). The arm64 board has neither, and a second or another
+// controller still fails.
+var machineDevices = [][2]uint16{{0x8086, 0x2922}, {0x8086, 0x2930}}
+
 // The file systems that would reach the host: 9p and virtiofs.
 var hostFS = []string{"9p", "virtiofs"}
 
@@ -63,6 +72,7 @@ func judgeIfaces(g *report.Guest) []string {
 func judgeDevices(g *report.Guest, blocks int) []string {
 	var bad []string
 	count := map[int]int{}
+	board := map[[2]uint16]bool{}
 	for _, d := range g.Devices {
 		switch {
 		case d.Virtio == virtioNet || d.Virtio == virtioBlock || d.Virtio == virtioRNG:
@@ -71,6 +81,13 @@ func judgeDevices(g *report.Guest, blocks int) []string {
 			bad = append(bad, fmt.Sprintf("%s (virtio device %d)", d.Name, d.Virtio))
 		case d.Class>>16 == 0x06:
 			// A bridge of the virtual platform's own.
+		case slices.Contains(machineDevices, [2]uint16{d.Vendor, d.Device}) &&
+			!board[[2]uint16{d.Vendor, d.Device}]:
+			board[[2]uint16{d.Vendor, d.Device}] = true
+			if d.Class>>8 == report.ClassSATA && d.SATA != report.SATAEmpty {
+				bad = append(bad, fmt.Sprintf("%s (the board's SATA controller) "+
+					"is not seen empty: %q", d.Name, d.SATA))
+			}
 		default:
 			bad = append(bad, fmt.Sprintf("%s (vendor %#04x device %#04x class %#06x)",
 				d.Name, d.Vendor, d.Device, d.Class))

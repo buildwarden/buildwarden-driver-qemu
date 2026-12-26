@@ -3,9 +3,9 @@
 `--driver qemu`
 
 The QEMU driver runs builds inside a full virtual machine using QEMU's
-system emulation. It uses a two-VM topology: a relay VM (Alpine Linux)
-provides the network bridge, and a build VM (your target OS) connects only
-through the relay. Network isolation is topological — the build VM's sole
+system emulation. It uses a two-VM topology: a relay VM, the minimal Linux VM
+of a [relay release](#the-relay), and a build VM (your target OS) that
+connects only through the relay. Network isolation is topological — the build VM's sole
 network path passes through the relay.
 
 The driver is the program `warden-driver-qemu`, which `warden` runs through
@@ -17,10 +17,20 @@ then runs it in place of the copy linked into `warden`, which is frozen;
 
 ## Requirements
 
-- `qemu-system-aarch64` and `qemu-img`
-- Works on arm64 hosts: macOS (HVF acceleration), Linux (KVM), or any host
-  with TCG emulation (slow). x86_64 guests are not supported yet: the VMs use
-  the arm64 `virt` machine type.
+- An arm64 Mac (HVF acceleration), or an x86-64 or arm64 Linux host (KVM).
+  The VMs have the host's architecture: QEMU's `virt` machine on arm64, `q35`
+  on x86-64. Intel Macs are not supported.
+- `qemu-system-aarch64` or `qemu-system-x86_64`, the host's, and `qemu-img`.
+- On Linux, `/dev/kvm` that your user can read and write (the `kvm` group). A
+  host with none runs the VMs under QEMU's own emulation, slowly, with a
+  warning; one that is there and cannot be opened is refused.
+- For builds from a disk image (a `FROM`, `--image`), UEFI firmware: on macOS
+  it comes with QEMU; on Linux it is OVMF on x86-64 and AAVMF on arm64, each a
+  package below. A direct-boot build and the relay VM need none.
+- `warden` 0.7.0-dev.8 or later: an older one does not know the relay's keys
+  and refuses the driver, or does not know `trailing_download_timeout_seconds`
+  ([The relay](#the-relay)). `make build` builds one at the kit pin, which has
+  the relay's keys and not that one.
 - A macOS or Linux host: on Windows the driver refuses builds and `doctor`
   ([The build link](#the-build-link)); use the hyperv driver there.
 
@@ -33,38 +43,102 @@ brew install qemu
 
 Linux (Debian/Ubuntu):
 ```sh
-apt install qemu-system-arm qemu-utils
+apt install qemu-system-x86 qemu-utils ovmf               # x86-64
+apt install qemu-system-arm qemu-utils qemu-efi-aarch64   # arm64
 ```
 
 Linux (Fedora/RHEL):
 ```sh
-dnf install qemu-system-aarch64 qemu-img
+dnf install qemu-system-x86 qemu-img edk2-ovmf            # x86-64
+dnf install qemu-system-aarch64 qemu-img edk2-aarch64     # arm64
 ```
 
 ## Setup
 
-Build the relay VM's assets (kernel + initramfs) and the build VM's
-direct-boot initramfs, in this repository:
+Build the build VM's direct-boot kernel and initramfs, for the host's
+architecture, in this repository:
 ```sh
 make assets
 ```
 
-It builds the relay VM from buildwarden's `tools/relay-vm` at the kit pin, in
-a scratch copy (`.tmp/relay-vm`), then the build VM's initramfs from
-`tools/build-vm`, which takes its kernel modules from that build's cache
-(`RELAY_CACHE`, by default `.tmp/relay-vm/.cache`). It puts them in `dist/`
-beside `warden-driver-qemu`, under the names the driver looks for:
-`relay-vm-vmlinuz`, `relay-vm-initramfs.cpio.gz`, `build-vm-vmlinuz` (the
-same kernel), `build-vm-initramfs.cpio.gz` and its link-channel stamp. The
-driver finds them beside itself, else in a buildwarden source tree above it.
+It runs [`tools/build-vm`](../tools/build-vm/), which downloads Alpine's
+`linux-virt` kernel and busybox, each at a version and a SHA-256 pinned there
+per architecture. It puts the result in `dist/` beside `warden-driver-qemu`,
+under the names the driver looks for: `build-vm-vmlinuz`,
+`build-vm-initramfs.cpio.gz` and its link-channel stamp. The driver finds them
+beside itself only. There is nothing to build for the relay: the driver takes
+[a release of it](#the-relay).
 
 The relay's DNS resolvers go in its claim: `[vm] dns` when set, else the
 host's `/etc/resolv.conf` (the primary resolvers macOS writes there, or a
 Linux host's), leaving out loopback and link-local servers (they would be the
 relay VM's own), QEMU user-mode NAT's `10.0.2.0/24` and the build link. With
 none left the build is refused before any VM boots, naming each server, with
-the fix (an off-host DNS server, or `[vm] dns`). The relay initramfs needs no
-rebuild for this.
+the fix (an off-host DNS server, or `[vm] dns`).
+
+## The relay
+
+The relay VM is the `linux-vm/v1` entry of a
+[buildwarden-relay](https://github.com/buildwarden/buildwarden-relay) release:
+a kernel and an initramfs whose one service is the relay. The driver runs one
+release unless you name another, `v1.0.0-dev.1`, which it downloads once into
+`~/.cache/warden` and says so:
+
+```
+[warden] Downloading relay 1.0.0-dev.1 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/
+```
+
+These keys, in `[driver.qemu]` for this driver alone or in `[driver]` for
+every driver that reads them, choose the relay and the size of its VM
+([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md)
+has what each accepts):
+
+| Key | Default | Accepts |
+|---|---|---|
+| `relay_source` | The release above | An `https` URL or a path of a release |
+| `relay_shapes` | `["linux-vm/v1"]` | `linux-vm/v1`, the one entry this driver runs |
+| `relay_verify` | `none` | `none`, `manifest`, or `sha256:<hex>` of the release's manifest |
+| `relay_memory_mb` | What the release states: 512 in the one above | From that figure to the host's memory |
+| `relay_cpus` | 4, or half the host's CPUs, rounded up, whichever is lower | 1 to 32 |
+
+```toml
+[driver.qemu]
+relay_source = "/srv/relay/v1.0.0-dev.1"
+relay_verify = "manifest"
+relay_memory_mb = 1024
+relay_cpus = 2
+```
+
+A source that cannot be read, a check that fails and a size out of its range
+are each an error before any VM starts: no other source is tried, and no size
+is raised or lowered to fit. `relay_cpus` may be more than the host has; QEMU
+runs it. `warden doctor --driver qemu` checks the keys without downloading, so
+what depends on the release, `relay_memory_mb`'s least value among it, is
+checked by the build. To use a release with no network, download its files
+into a directory and name it as `relay_source`.
+
+The files are copied into the build's work directory before they are checked,
+and QEMU boots the copies.
+
+This release also takes `[relay] trailing_download_timeout_seconds`, how long
+the relay waits, when a build completes, for downloads still running
+([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#downloads-still-running-when-a-build-completes-relay-trailing_download_timeout_seconds)).
+With an older one in `relay_source`, a build that sets it stops at the claim.
+
+**`relay.log`**, in the build's output directory, is the relay VM's console:
+its kernel's lines, the relay's own, and what its QEMU wrote to standard
+error. `-v` shows it as it comes. The build's claim token, which the kernel
+prints with its command line, is written as `<claim token>`.
+
+A relay VM that stops before it is claimed ends the build at once, with the
+last lines of its console:
+
+```
+[warden] ERROR: the relay exited before it was claimed: the relay VM stopped (it powered off): <the console's last lines>; its console is in <output>/relay.log
+```
+
+`(QEMU exit status 1)` in place of `(it powered off)` is a QEMU that refused
+to start or failed; its own message is among the lines.
 
 ## Cloud Images
 
@@ -208,19 +282,38 @@ Refused before anything is created, with exit 1 and a fixable error:
   link to the relay as an inherited socket`, `fix: use the hyperv driver on
   Windows (--driver hyperv)`.
 
-The relay's limit. The relay VM's upstream is QEMU's user network, on which
-`10.0.2.2` is the host's loopback, and a relay refuses only its own build
-link. So through its relay a build reaches the host's loopback services, its
-LAN and `169.254.169.254`, each recorded in the ledger: that is the relay's
-reach, not the build link's (bounding it is `relay-refuses-self-dial`).
-Another build's relay, at its forwarded claim port on the host's loopback,
-answers nothing once that build is claimed; in the moment before its claim,
-its claim listener answers and asks for its token.
+Also refused before any VM boots:
+
+- `/dev/kvm is not usable by this user: <error>`, `fix: add your user to the
+  kvm group (sudo usermod -aG kvm $USER) and log in again`.
+- For a disk image, `no UEFI firmware for <arch> found (looked for <paths>)`,
+  with the package to install.
+
+**What a build reaches through its relay** is the relay's reach, not the
+build link's. The relay VM's upstream is QEMU's user network, on which
+`10.0.2.2` is the host's loopback. The relay answers `502` for loopback,
+private and link-local addresses and the cloud metadata addresses, so a build
+does not reach the host's loopback, another build's forwarded claim port
+there, the LAN or `169.254.169.254`; nor any IPv6 address, which the relay VM
+has none of. Each attempt is in the ledger.
+
+- **Your host's own public address is reached.** An address of the host that
+  is not private (a server's public IPv4, or a VPN's address in
+  `100.64.0.0/10`) is an upstream like any other: a build reaches what the
+  host listens on there, from inside the host's firewall, and the ledger
+  records it. Bind a service that no build may reach to the host's loopback.
+- **`[vm] upstream_allow`** lets builds reach the private addresses it lists
+  ([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#private-addresses-a-build-may-reach-vm-upstream_allow)).
+  List a service's own address. `10.0.2.2` opens every service on the host's
+  loopback, whatever its port.
 
 Validated natively on macOS with `make build-link` in this repository, after
 `make build` and `make assets`, without root: DRV-83's cases in four
 configurations (`direct`, `cached` from `alpine:3.21`, `image` with
-`--image`, and `from-path` with a host-path `FROM`), and each refusal above.
+`--image`, and `from-path` with a host-path `FROM`), what the relay carries
+with `upstream_allow = ["10.0.2.2"]` (`upstream-allow`), and each refusal of
+the build link above. A host's address that is not private has a line that
+says it is carried and recorded.
 It prints one line per case, configuration and target, `<case id>
 <configuration> <what> : <result>`, and one per refusal, `refuse <what> :
 <result>`; it exits 0 when no line fails, 1 when one does, 2 when it cannot
@@ -264,20 +357,28 @@ run (warden-driver-qemu, one process per build):
                     as QEMU does, so a .. after a linked directory resolves as
                     the kernel resolves it
         else a FROM that is not a host path is resolved as a catalog name
-        qemu-system-<host arch> and qemu-img on PATH, a build link no host
-        interface holds, the relay's resolvers
+        qemu-system-<host arch> and qemu-img on PATH, /dev/kvm usable when there
+        is one, a build link no host interface holds, the relay's resolvers
+        the relay's five keys, and its VM's size but what depends on the release;
+            nothing is downloaded
     save state {run: pid, start time, executable; tmp_root}
     work dir := <tmp_root>/warden-qemu-<build id>-XXXX
     resolve the build VM: direct boot (assets beside the driver), a cloud image or
-        --image with an overlay and a CIDATA seed, or a Windows layer (a due refresh
-        starts the detached image-prepare below)
-    relay initrd := relay base initramfs + the relay beside the driver, in the work dir
+        --image with an overlay, a CIDATA seed and the host's UEFI firmware (none
+        found -> refuse), or a Windows layer (a due refresh starts the detached
+        image-prepare below)
+    relay := the linux-vm/v1 entry of relay_source, copied into the work dir and
+        checked as relay_verify says
+    size := the relay VM's memory and CPUs, from the keys and the release -> or refuse
     the link := a socket pair, both ends close-on-exec, with no name
     each QEMU runs in the work dir, in its own process group, with its pid file there
         (<work dir>/relay.pid, build.pid), and inherits its end of the link at fd 3,
         its NIC's stream backend
-    start the relay QEMU with its end; close that end; claim it at its
-        loopback-forwarded port
+    start the relay QEMU with its end: the release's kernel and initramfs, the
+        command line console=<tty> panic=-1 warden.claim_token=<token>, -no-reboot;
+        its console, token replaced, -> <output>/relay.log
+    close that end; claim it at its loopback-forwarded port; a relay QEMU that ends
+        before the claim returns -> report it, with its console's last lines
     start the build QEMU with the build's end; close that end; started; wait for
         stop or end of input
     stop both QEMUs (SIGTERM, then kill after 5 s); remove the work dir unless kept

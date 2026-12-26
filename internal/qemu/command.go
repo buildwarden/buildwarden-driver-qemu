@@ -40,7 +40,7 @@ func Command() *drivercmd.Driver {
 			Vendor: "buildwarden", BugURL: BugURL,
 			Capabilities: drivercmd.Capabilities{VM: true, Keep: "stopped",
 				Containerfile: "translate", GuestOS: guests, ImageOS: guests,
-				DefaultImageOS: guests[0]},
+				DefaultImageOS: guests[0], RelayShapes: []string{relayEntry}},
 			Settings: Settings},
 		Preflight: preflightCommand,
 		Run:       runCommand,
@@ -58,7 +58,11 @@ func preflightCommand(_ context.Context, start *driver.Start) error {
 	if err != nil {
 		return err
 	}
-	return New().Preflight(req)
+	d := New()
+	if d.relay, err = relaySettings(start.Settings); err != nil {
+		return err
+	}
+	return d.Preflight(req)
 }
 
 // runCommand is the build (Driver.Run), with start.verbose showing both VMs'
@@ -70,6 +74,9 @@ func runCommand(ctx context.Context, start *driver.Start, host driver.Host) ([]s
 		return nil, err
 	}
 	d := New()
+	if d.relay, err = relaySettings(start.Settings); err != nil {
+		return nil, err
+	}
 	d.Verbose = start.Verbose
 	return d.Run(ctx, req, start, host)
 }
@@ -141,9 +148,9 @@ func vmSettings(vm *driver.StartVM) (sharedVM, error) {
 
 // doctorCommand is doctor: on Windows the host's refusal (hostRefusal),
 // which is the command's error; else the build link, its source and the
-// launcher stamp; then the qemu binaries and the relay VM's assets
-// (Preflight), whose refusal is the command's error; then the relay's
-// resolvers. warden prints ok after it when nothing blocks. Every
+// launcher stamp; then the qemu binaries, KVM and the relay's keys, with
+// nothing downloaded (checkHost), whose refusal is the command's error; then
+// the relay's resolvers. warden prints ok after it when nothing blocks. Every
 // configuration is by construction, so it has no part to check and needs no
 // privilege (docs/driver.md, "The build link").
 func doctorCommand(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
@@ -157,7 +164,11 @@ func doctorCommand(_ context.Context, req *drivercmd.DoctorRequest) (bool, error
 	out := stdoutOf(req.Streams)
 	link := vm.link.OrDefault()
 	blocked := driver.ReportBuildLink(out, link, vm.linkSource, LauncherStamps())
-	if err := Preflight(); err != nil {
+	d := New()
+	if d.relay, err = relaySettings(req.Settings); err != nil {
+		return false, err
+	}
+	if err := d.checkHost(); err != nil {
 		return false, err
 	}
 	if driver.ReportResolvers(out, Resolvers, link, vm.dns) {

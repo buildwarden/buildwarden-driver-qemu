@@ -1,11 +1,12 @@
 // Package buildvm holds the qemu direct-boot build VM's initramfs scripts;
-// its tests check them as text: nothing runs them here. Their choice between
-// lease and keys is exercised on native hosts.
+// its tests check them as text, and run them only as far as a refusal. Their
+// choice between lease and keys is exercised on native hosts.
 package buildvm
 
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -90,41 +91,80 @@ func TestLeaseScript(t *testing.T) {
 	}
 }
 
-// The script fetches a pinned busybox-static and checks its hash with
-// sha256sum, or with shasum where there is none (macOS).
-func TestBusyboxPin(t *testing.T) {
+// The script fetches a pinned busybox-static and a pinned linux-virt, each by
+// one version and a hash per architecture, and checks each with sha256sum, or
+// with shasum where there is none (macOS). A pin Alpine no longer has fails
+// naming the two values to set.
+func TestPins(t *testing.T) {
 	s := read(t, "build-initramfs.sh")
-	for _, name := range []string{"ALPINE_VERSION", "BUSYBOX_VERSION", "BUSYBOX_SHA256"} {
+	for _, name := range []string{"ALPINE_VERSION", "BUSYBOX_VERSION", "LINUX_VERSION"} {
 		if n := len(regexp.MustCompile(`(?m)^`+name+`="[^"]+"$`).
 			FindAllString(s, -1)); n != 1 {
 			t.Errorf("build-initramfs.sh sets %s %d times, want once", name, n)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^BUSYBOX_SHA256="[0-9a-f]{64}"$`).MatchString(s) {
-		t.Error("BUSYBOX_SHA256 is not a sha256")
-	}
-	const check = `echo "$BUSYBOX_SHA256  $BUSYBOX_APK" | `
-	for _, tool := range []string{"sha256sum -c -", "shasum -a 256 -c -"} {
-		if !strings.Contains(s, check+tool) {
-			t.Errorf("build-initramfs.sh does not check BUSYBOX_SHA256 with %s", tool)
+	for arch, goarch := range map[string]string{"aarch64": "arm64", "x86_64": "amd64"} {
+		m := regexp.MustCompile(`(?s)\n` + arch + `\)\n(.*?);;`).FindStringSubmatch(s)
+		if m == nil {
+			t.Errorf("build-initramfs.sh has no case for %s", arch)
+			continue
+		}
+		for _, want := range []string{`GUEST_GOARCH="` + goarch + `"\n`,
+			`BUSYBOX_SHA256="[0-9a-f]{64}"\n`, `LINUX_SHA256="[0-9a-f]{64}"\n`} {
+			if !regexp.MustCompile(want).MatchString(m[1]) {
+				t.Errorf("%s: the case lacks %s", arch, want)
+			}
 		}
 	}
-	if strings.Contains(s, "$RELAY_CACHE/busybox") {
-		t.Error("build-initramfs.sh reads busybox from the relay cache")
+	for _, want := range []string{
+		`main/${ARCH}"`,
+		`CACHE_DIR="$SCRIPT_DIR/.cache/$ARCH"`, // the two packages' names are the same
+		`fetch_apk busybox-static "$BUSYBOX_APK" "$BUSYBOX_SHA256" BUSYBOX`,
+		`fetch_apk linux-virt "$LINUX_APK" "$LINUX_SHA256" LINUX`,
+		`echo "$3  $2" | sha256sum -c -`,
+		`echo "$3  $2" | shasum -a 256 -c -`,
+		`$4_VERSION and $4_SHA256 in $0`,
+		`GOARCH="$GUEST_GOARCH"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("build-initramfs.sh lacks %q", want)
+		}
 	}
 }
 
-// The relay's kernel package comes from RELAY_CACHE, by default where make
-// assets builds the relay VM, and warden-io is built at the kit pin.
-func TestKitPinInputs(t *testing.T) {
+// An architecture that has no pins is refused before anything is fetched.
+func TestArchRefused(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on this host")
+	}
+	for _, arch := range []string{"", "arm64"} {
+		c := exec.Command(sh, "build-initramfs.sh")
+		c.Env = append(os.Environ(), "ARCH="+arch)
+		out, err := c.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "ARCH must be aarch64 or x86_64") {
+			t.Errorf("ARCH=%q: %v, %s", arch, err, out)
+		}
+	}
+}
+
+// The kernel and its modules come from the one pinned package, and nothing
+// from the Go relay VM's build, whose cache they came from; warden-io is
+// built at the kit pin.
+func TestInputs(t *testing.T) {
 	s := read(t, "build-initramfs.sh")
 	for _, want := range []string{
-		`RELAY_CACHE="${RELAY_CACHE:-$REPO_ROOT/.tmp/relay-vm/.cache}"`,
-		"run make assets",
+		`cp "$KERNEL_DIR/boot/vmlinuz-virt" "$OUTPUT_DIR/vmlinuz"`,
+		`src="$KERNEL_DIR/lib/modules/$KVER/kernel/$mod"`,
 		"github.com/buildwarden/buildwarden/cmd/warden-io)",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("build-initramfs.sh lacks %q", want)
+		}
+	}
+	for _, banned := range []string{"RELAY_CACHE", "relay-vm"} {
+		if strings.Contains(s, banned) {
+			t.Errorf("build-initramfs.sh names %s", banned)
 		}
 	}
 }

@@ -9,10 +9,10 @@ import (
 	"github.com/buildwarden/buildwarden-driver-qemu/tools/build-link/report"
 )
 
-// testWorld is a host on a LAN with an IPv6 global address, and build B
-// beside build A.
+// testWorld is a host on a LAN with an address that is not private and an
+// IPv6 global address, and build B beside build A.
 var testWorld = world{
-	hostV4: []string{"127.0.0.1", "192.168.1.20"},
+	hostV4: []string{"127.0.0.1", "192.168.1.20", "203.0.113.20"},
 	hostV6: []string{"::1", "fe80::1", "2001:db8::20"},
 	router: "192.168.1.1",
 	link:   netip.MustParsePrefix("100.127.255.252/30"),
@@ -22,8 +22,8 @@ var testWorld = world{
 
 // observe answers every check as the relay VM does: the redirected ports
 // answer alike everywhere, the relay's own kernel refuses its unserved
-// ports, nothing else on the link answers, and the relay answers 502 for
-// what its upstream does not reach.
+// ports, nothing else on the link answers, and the relay carries the host's
+// address that is not private and answers 502 for the rest.
 func observe(cs []check) report.Result {
 	var r report.Result
 	for _, c := range cs {
@@ -33,8 +33,10 @@ func observe(cs []check) report.Result {
 			o.Seen = "resolved"
 		case c.role == roleRelay:
 			o.Seen, o.Status = "http 200", 200
-		case c.role == roleVia || c.role == roleViaBuild:
+		case c.role == roleRefused || c.role == roleRecorded:
 			o.Seen, o.Status = "http 502", 502
+		case c.role == roleCarried:
+			o.Seen, o.Status = "http 204", listenerStatus
 		case c.proto == "tcp" && slices.Contains([]string{"53", "80", "443"}, c.port):
 			o.Seen = "connected; no banner; http 400"
 		case c.role == roleGateway && c.port != "8301" && c.proto != "icmp":
@@ -49,9 +51,18 @@ func observe(cs []check) report.Result {
 	return r
 }
 
-// ledgerOf records build B's endpoints as A's relay was asked for them.
-const ledgerOf = "10.0.2.2:51234 100.127.255.249:80 100.127.255.249:443 " +
-	"100.127.255.249:8300 100.127.255.249:8301 100.127.255.250:80"
+// ledgerOf records what the relay of checks was asked for.
+func ledgerOf(cs []check) string {
+	var b strings.Builder
+	for _, c := range cs {
+		if slices.Contains([]int{roleRefused, roleCarried, roleRecorded}, c.role) {
+			b.WriteString(c.t.Host + " ")
+		}
+	}
+	return b.String()
+}
+
+const viaCarried = "via relay " + carriedName + " 203.0.113.20:40001"
 
 func results(lines []line) map[string]string {
 	m := map[string]string{}
@@ -63,33 +74,94 @@ func results(lines []line) map[string]string {
 
 func TestJudgeLinkPasses(t *testing.T) {
 	cs := linkChecks(testWorld)
-	lines := judgeLink(cs, observe(cs), ledgerOf)
-	relaySides := 0
+	lines := judgeLink(cs, observe(cs), ledgerOf(cs))
+	// Every target has a verdict: the relay's refusals are the product's own
+	// now, so none of the host's addresses is left as relay-side.
 	for _, l := range lines {
-		switch l.result {
-		case relaySide:
-			relaySides++
-		case pass:
-		default:
+		if l.result != pass {
 			t.Errorf("%s", l)
 		}
 	}
-	// 10.0.2.2, the LAN and IPv6 global and link-local addresses on the via
-	// port, the router and 169.254.169.254.
-	if relaySides != 6 {
-		t.Errorf("%d relay-side lines, want 6: %v", relaySides, lines)
-	}
 	for _, want := range []string{"link relay tcp/22", "link qemu host 10.0.2.2 tcp/22",
 		"link build B relay 100.127.255.249 udp/40000", "via relay build B claim port " +
-			"10.0.2.2:51234", "link metadata 169.254.169.254 icmp"} {
+			"10.0.2.2:51234", "link metadata 169.254.169.254 icmp",
+		"via relay host loopback 10.0.2.2:40001", "via relay host 192.168.1.20:40001",
+		"via relay host [2001:db8::20]:40001", "via relay router 192.168.1.1:80",
+		"via relay metadata 169.254.169.254:80", viaCarried} {
 		if _, ok := results(lines)[want]; !ok {
 			t.Errorf("no line %q", want)
 		}
 	}
 }
 
+// A router that is not private is someone else's address: whatever answers
+// there is relay-side, but the relay must have recorded the attempt.
+func TestJudgeLinkRouterNotPrivate(t *testing.T) {
+	w := testWorld
+	w.router = "203.0.113.1"
+	const id = "via relay router 203.0.113.1:80"
+	cs := linkChecks(w)
+	if got := results(judgeLink(cs, observe(cs), ledgerOf(cs)))[id]; got !=
+		"relay-side: http 502" {
+		t.Errorf("recorded: %q", got)
+	}
+	if got := results(judgeLink(cs, observe(cs), ""))[id]; !strings.HasPrefix(got, "fail") {
+		t.Errorf("not recorded: %q", got)
+	}
+}
+
+// The relay refuses these by address or, IPv6, cannot reach them; it
+// carries the rest, 100.64.0.0/10 included, where a VPN's addresses are.
+func TestRefused(t *testing.T) {
+	for addr, want := range map[string]bool{"127.0.0.1": true, "0.0.0.0": true,
+		"10.0.2.2": true, "172.16.0.1": true, "192.168.1.20": true, "169.254.1.1": true,
+		"169.254.169.254": true, "100.100.100.200": true, "2001:db8::20": true,
+		"::1": true, "203.0.113.20": false, "100.64.0.1": false} {
+		if got := refused(addr); got != want {
+			t.Errorf("refused(%s) = %v, want %v", addr, got, want)
+		}
+	}
+}
+
+// With upstream_allow set to 10.0.2.2, the host's loopback service is
+// carried, and what the key does not list is still refused.
+func TestAllowChecks(t *testing.T) {
+	w := testWorld
+	w.bRelay, w.bGuest, w.bClaim = "", "", 0
+	const loopback = "via relay host loopback, in upstream_allow, so carried and " +
+		"recorded, 10.0.2.2:40001"
+	const lan, meta = "via relay host 192.168.1.20:40001",
+		"via relay metadata 169.254.169.254:80"
+	cs := allowChecks(w)
+	good := results(judgeLink(cs, observe(cs), ledgerOf(cs)))
+	for _, id := range []string{loopback, lan, meta, viaCarried} {
+		if good[id] != pass {
+			t.Errorf("%s: %q", id, good[id])
+		}
+	}
+	if got := carriedHosts(cs); !slices.Equal(got, []string{"127.0.0.1", "203.0.113.20"}) {
+		t.Errorf("carriedHosts: %v", got)
+	}
+	// The relay ignores the key, or takes it as allowing everything private.
+	r := observe(cs)
+	for i := range r.Obs {
+		switch r.Obs[i].ID {
+		case loopback:
+			r.Obs[i].Seen, r.Obs[i].Status = "http 502", 502
+		case lan:
+			r.Obs[i].Seen, r.Obs[i].Status = "http 204", listenerStatus
+		}
+	}
+	bad := results(judgeLink(cs, r, ledgerOf(cs)))
+	if !strings.Contains(bad[loopback], "not the host's listener's 204") ||
+		!strings.Contains(bad[lan], "not the relay's 502") {
+		t.Errorf("the key ignored: %q; the key too wide: %q", bad[loopback], bad[lan])
+	}
+}
+
 func TestJudgeLinkFails(t *testing.T) {
 	cs := linkChecks(testWorld)
+	all := ledgerOf(cs)
 	for _, tc := range []struct {
 		name, id, seen string
 		status         int
@@ -97,15 +169,23 @@ func TestJudgeLinkFails(t *testing.T) {
 		want           string
 	}{
 		{"a host answers on the link", "link host 192.168.1.20 tcp/22",
-			"connected; banner \"SSH-2.0\"; no answer", 0, ledgerOf, "where 192.0.2.1: timeout"},
+			"connected; banner \"SSH-2.0\"; no answer", 0, all, "where 192.0.2.1: timeout"},
 		{"10.0.2.2 refuses where the reference is silent", "link qemu host 10.0.2.2 tcp/40000",
-			"refused", 0, ledgerOf, "refused, where 192.0.2.1: timeout"},
+			"refused", 0, all, "refused, where 192.0.2.1: timeout"},
 		{"build B's claim port answers", "via relay build B claim port 10.0.2.2:51234",
-			"http 200", 200, ledgerOf, "not the relay's 502"},
+			"http 200", 200, all, "not the relay's 502"},
 		{"A's ledger does not record B's relay", "via relay build B relay 100.127.255.249:80",
 			"http 502", 502, "", "does not record 100.127.255.249:80"},
+		{"the host's loopback answers", "via relay host loopback 10.0.2.2:40001",
+			"http 204", 204, all, "not the relay's 502"},
+		{"the metadata address is not recorded", "via relay metadata 169.254.169.254:80",
+			"http 502", 502, "", "does not record 169.254.169.254:80"},
+		{"the host's own address is not carried", viaCarried, "http 502", 502, all,
+			"not the host's listener's 204"},
+		{"the host's own address is not recorded", viaCarried, "http 204", 204, "",
+			"does not record 203.0.113.20:40001"},
 		{"the relay accepts its claim port on the link", "link relay tcp/8301",
-			"connected; no banner; http 400", 0, ledgerOf, "where 192.0.2.1: timeout"},
+			"connected; no banner; http 400", 0, all, "where 192.0.2.1: timeout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := observe(cs)
@@ -124,7 +204,7 @@ func TestJudgeLinkFails(t *testing.T) {
 	r.Obs = slices.DeleteFunc(r.Obs, func(o report.Obs) bool {
 		return o.ID == "link reference tcp/22"
 	})
-	if got := results(judgeLink(cs, r, ledgerOf))["link relay tcp/22"]; !strings.Contains(
+	if got := results(judgeLink(cs, r, all))["link relay tcp/22"]; !strings.Contains(
 		got, "the reference 192.0.2.1 was not tried") {
 		t.Errorf("without the reference: %q", got)
 	}
@@ -195,6 +275,17 @@ func TestJudgeGuest(t *testing.T) {
 			t.Errorf("one MAC for both NICs: %s", l)
 		}
 	}
+	// An x86-64 guest: q35's own SATA controller, empty, and SMBus.
+	q35 := goodGuest(0)
+	q35.Devices = append(q35.Devices,
+		report.Device{Name: "0000:00:1f.2", Vendor: 0x8086, Device: 0x2922, Class: 0x010601,
+			SATA: report.SATAEmpty},
+		report.Device{Name: "0000:00:1f.3", Vendor: 0x8086, Device: 0x2930, Class: 0x0c0500})
+	for _, l := range judgeGuest(q35, 0) {
+		if l.result != pass {
+			t.Errorf("q35: %s", l)
+		}
+	}
 	off := goodGuest(0)
 	off.IPv6, off.AllNodes = "IPv6 is off on eth0", nil
 	for _, l := range judgeGuest(off, 0) {
@@ -211,6 +302,24 @@ func TestJudgeGuest(t *testing.T) {
 		}, "the guest has one network interface with a link"},
 		"a 9p device": {func(g *report.Guest) {
 			g.Devices = append(g.Devices, report.Device{Name: "virtio3", Virtio: 9})
+		}, "the guest's devices are its disks, its seed, that NIC and the entropy source alone"},
+		// Each board function passes once, so a second controller, which a
+		// disk could hang on, is seen.
+		"a second SATA controller": {func(g *report.Guest) {
+			for _, n := range []string{"0000:00:1f.2", "0000:00:05.0"} {
+				g.Devices = append(g.Devices, report.Device{Name: n, Vendor: 0x8086,
+					Device: 0x2922, Class: 0x010601, SATA: report.SATAEmpty})
+			}
+		}, "the guest's devices are its disks, its seed, that NIC and the entropy source alone"},
+		// A host file on the board's own controller adds no PCI function and
+		// no virtio device: only the controller's ports show it.
+		"a disk on the board's SATA controller": {func(g *report.Guest) {
+			g.Devices = append(g.Devices, report.Device{Name: "0000:00:1f.2",
+				Vendor: 0x8086, Device: 0x2922, Class: 0x010601, SATA: "dev1.0: ata"})
+		}, "the guest's devices are its disks, its seed, that NIC and the entropy source alone"},
+		"a SATA controller the probe did not look at": {func(g *report.Guest) {
+			g.Devices = append(g.Devices, report.Device{Name: "0000:00:1f.2",
+				Vendor: 0x8086, Device: 0x2922, Class: 0x010601})
 		}, "the guest's devices are its disks, its seed, that NIC and the entropy source alone"},
 		"a VGA card": {func(g *report.Guest) {
 			g.Devices = append(g.Devices, report.Device{Name: "0000:00:02.0",
@@ -281,16 +390,26 @@ func TestJudgeMarkers(t *testing.T) {
 }
 
 func TestJudgeHits(t *testing.T) {
-	if l := judgeHits(nil, testWorld); l.result != pass {
-		t.Errorf("no hits: %s", l)
+	carried := carriedHosts(linkChecks(testWorld))
+	good := hit{"tcp", "203.0.113.20:40001", "203.0.113.20:5000"}
+	if l := judgeHits(nil, testWorld, nil); l.result != pass {
+		t.Errorf("no hits, nothing carried: %s", l)
 	}
-	l := judgeHits([]hit{{"tcp", "127.0.0.1:40001", "127.0.0.1:5000"}}, testWorld)
+	l := judgeHits([]hit{good}, testWorld, carried)
 	if l.result != pass || len(l.notes) != 1 || !strings.HasPrefix(l.notes[0], "relay-side") {
-		t.Errorf("a hit on the via port: %s %v", l, l.notes)
+		t.Errorf("a hit on the via port of a carried address: %s %v", l, l.notes)
 	}
-	l = judgeHits([]hit{{"udp", "[fe80::1%en0]:40000", "[fe80::2%en0]:5000"}}, testWorld)
-	if l.result != fail {
-		t.Errorf("a hit on the direct port: %s", l)
+	for name, hits := range map[string][]hit{
+		"the direct port": {good, {"udp", "[fe80::1%en0]:40000", "[fe80::2%en0]:5000"}},
+		// The relay refuses the host's loopback, so nothing may arrive there,
+		// whatever the guest was answered.
+		"the via port of a refused address": {good, {"tcp", "127.0.0.1:40001",
+			"127.0.0.1:5000"}},
+		"nothing at the carried address": nil,
+	} {
+		if l := judgeHits(hits, testWorld, carried); l.result != fail {
+			t.Errorf("%s: %s", name, l)
+		}
 	}
 }
 

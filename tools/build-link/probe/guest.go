@@ -100,10 +100,47 @@ func devices(g *report.Guest) []report.Device {
 		if vendor == virtioVendor {
 			continue // listed by its virtio device ID above
 		}
-		out = append(out, report.Device{Name: filepath.Base(d), Vendor: uint16(vendor),
-			Device: uint16(device), Class: uint32(class)})
+		dev := report.Device{Name: filepath.Base(d), Vendor: uint16(vendor),
+			Device: uint16(device), Class: uint32(class)}
+		if class>>8 == report.ClassSATA {
+			dev.SATA = sataPorts(d)
+		}
+		out = append(out, dev)
 	}
 	return out
+}
+
+// sataPorts is what hangs on the ports of the SATA controller at dir, its
+// directory in sysfs: a disk there adds no PCI function and no virtio device,
+// so devices alone does not show it. libata names the kind of device it found
+// on each port ("ata", "atapi"), with or without a disk driver, and leaves an
+// empty port "unknown" ("none" once it was disabled). That is also a port's
+// kind before libata has looked at it, which it did at the kernel's boot, long
+// before a build's script runs. With no driver nothing has looked, which is
+// reported and never taken for empty.
+func sataPorts(dir string) string {
+	if _, err := os.Stat(filepath.Join(dir, "driver")); err != nil {
+		return "no driver is bound to it, so its ports cannot be seen"
+	}
+	ports, _ := filepath.Glob(filepath.Join(dir, "ata*/link*/dev*/ata_device/*/class"))
+	if len(ports) == 0 {
+		return "its driver shows no ports"
+	}
+	var on []string
+	for _, p := range ports {
+		b, err := os.ReadFile(p)
+		kind := strings.TrimSpace(string(b))
+		if err != nil {
+			kind = err.Error()
+		}
+		if kind != "unknown" && kind != "none" {
+			on = append(on, filepath.Base(filepath.Dir(p))+": "+kind)
+		}
+	}
+	if len(on) == 0 {
+		return report.SATAEmpty
+	}
+	return strings.Join(on, ", ")
 }
 
 const virtioVendor = 0x1af4

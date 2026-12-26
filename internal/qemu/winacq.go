@@ -137,12 +137,9 @@ func InstallWindowsImage(m *WindowsMedia, opts WindowsPrepOptions) (string, erro
 	qarch := qemuArchOf(arch)
 
 	d := &Driver{}
-	binary := d.qemuBinary(qarch)
-	if _, err := exec.LookPath(binary); err != nil {
-		return "", fmt.Errorf("qemu binary %s not found in PATH: %w", binary, err)
-	}
-	if _, err := exec.LookPath("qemu-img"); err != nil {
-		return "", fmt.Errorf("qemu-img not found in PATH: %w", err)
+	binary, codeFD, err := d.installTools(qarch)
+	if err != nil {
+		return "", err
 	}
 	accel := d.detectAccel()
 
@@ -163,8 +160,7 @@ func InstallWindowsImage(m *WindowsMedia, opts WindowsPrepOptions) (string, erro
 	}
 
 	// Writable UEFI vars (per-image copy) so the boot entry persists across
-	// the install's several reboots; fall back to read-only -bios.
-	codeFD := efiCodePath(qarch)
+	// the install's several reboots; fall back to the code alone.
 	varsFD := ""
 	if tmpl := efiVarsPath(qarch); tmpl != "" {
 		varsFD = filepath.Join(imagesDir, "windows-"+arch+"-vars.fd")
@@ -210,7 +206,7 @@ func InstallWindowsImage(m *WindowsMedia, opts WindowsPrepOptions) (string, erro
 		defer close(driveDone)
 		driveWindowsInstall(ctx, qmpSock)
 	}()
-	err := cmd.Wait()
+	err = cmd.Wait()
 	cancel()
 	<-driveDone
 	_ = os.Remove(qmpSock)
@@ -226,6 +222,24 @@ func InstallWindowsImage(m *WindowsMedia, opts WindowsPrepOptions) (string, erro
 		return "", err
 	}
 	return base, nil
+}
+
+// installTools finds what an install VM of qarch needs on this host: QEMU,
+// whose path it returns with the UEFI firmware's, qemu-img, and KVM when the
+// host has it.
+func (d *Driver) installTools(qarch string) (binary, codeFD string, err error) {
+	binary = d.qemuBinary(qarch)
+	if _, err := exec.LookPath(binary); err != nil {
+		return "", "", fmt.Errorf("qemu binary %s not found in PATH: %w", binary, err)
+	}
+	if _, err := exec.LookPath("qemu-img"); err != nil {
+		return "", "", fmt.Errorf("qemu-img not found in PATH: %w", err)
+	}
+	if err := d.checkKVM(); err != nil {
+		return "", "", err
+	}
+	codeFD, err = efiFirmware(qarch)
+	return binary, codeFD, err
 }
 
 // driveWindowsInstall connects to the install VM's QMP socket and performs the
@@ -368,7 +382,7 @@ func windowsInstallArgs(
 	qarch, accel, base, codeFD, varsFD string, m *WindowsMedia,
 ) []string {
 	args := []string{
-		"-machine", fmt.Sprintf("virt,accel=%s", accel),
+		"-machine", machineArg(qarch, accel),
 		"-cpu", cpuForAccel(accel, qarch),
 		"-m", "8192",
 		"-smp", "8",
@@ -385,14 +399,14 @@ func windowsInstallArgs(
 		"-nic", "none",
 		"-device", "virtio-rng-pci",
 	}
-	// Firmware: pflash code (ro) + writable vars, else read-only -bios.
+	// Firmware: pflash code (ro) + writable vars, else the code alone.
 	if varsFD != "" {
 		args = append(args,
 			"-drive", fmt.Sprintf("if=pflash,format=raw,readonly=on,file=%s", codeFD),
 			"-drive", fmt.Sprintf("if=pflash,format=raw,file=%s", varsFD),
 		)
 	} else {
-		args = append(args, "-bios", codeFD)
+		args = append(args, firmwareArgs(qarch, codeFD)...)
 	}
 	// Install ISO, virtio-win drivers, and the answer ISO as USB CD-ROMs. Each
 	// gets a device id (usbcd0..2) so the control channel can eject the bootable

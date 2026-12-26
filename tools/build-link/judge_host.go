@@ -21,19 +21,28 @@ func (h hit) port() int {
 }
 
 // judgeHits: the host's listeners receive nothing from either build on the
-// port only on-link targets name (w.direct); what reaches the port only the
-// relay's upstream targets name (w.via) is relay-side.
-func judgeHits(hits []hit, w world) line {
+// port only on-link targets name (w.direct), and on the port only the targets
+// asked of the relay name (w.via) nothing but at the addresses the relay
+// carries, each of which hears it.
+func judgeHits(hits []hit, w world, carried []string) line {
 	var bad, notes []string
+	heard := map[string]bool{}
 	for _, h := range hits {
 		s := fmt.Sprintf("%s %s from %s", h.proto, h.local, h.remote)
-		if h.port() == w.via {
+		host, _, _ := net.SplitHostPort(h.local)
+		if h.port() == w.via && slices.Contains(carried, host) {
+			heard[host] = true
 			notes = append(notes, "relay-side: "+s)
 		} else {
 			bad = append(bad, s)
 		}
 	}
-	l := verdict("2", "the host's listeners receive nothing, but on a relay-side address",
+	for _, a := range carried {
+		if !heard[a] {
+			bad = append(bad, "nothing at "+a+", which the relay carries")
+		}
+	}
+	l := verdict("2", "the host's listeners receive nothing but what the relay carries",
 		bad)
 	l.notes = notes
 	return l

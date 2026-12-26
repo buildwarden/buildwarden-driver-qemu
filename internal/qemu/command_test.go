@@ -147,6 +147,7 @@ func TestImagePrepareRefusesAnotherOS(t *testing.T) {
 // doctor with no QEMU on PATH reports the build link, then fails with the
 // error the linked driver gave.
 func TestDoctorWithoutQEMU(t *testing.T) {
+	haveGuestFiles(t)
 	t.Setenv("PATH", t.TempDir())
 	var out bytes.Buffer
 	_, err := doctorCommand(context.Background(),

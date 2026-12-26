@@ -37,7 +37,7 @@ func TestWindowsSeedDirRunScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedDir, err := windowsSeedDir(t.TempDir(), "amd64", link)
+	seedDir, err := windowsSeedDir(t.TempDir(), []byte("io"), link)
 	if err != nil {
 		t.Fatalf("windowsSeedDir: %v", err)
 	}

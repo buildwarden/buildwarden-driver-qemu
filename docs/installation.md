@@ -1,8 +1,8 @@
 # Installation
 
-The driver is built from this repository with `warden` beside it, both at
-the kit pin: the version of `github.com/buildwarden/buildwarden` that
-`go.mod` requires.
+The driver is one file, which a [release](#from-a-release) has ready for each
+host, or which is [built from this repository](#from-source). Either way it
+needs QEMU on the host.
 
 ## QEMU driver
 
@@ -24,11 +24,56 @@ apt install qemu-system-arm qemu-utils qemu-efi-aarch64
 sudo usermod -aG kvm $USER       # then log in again
 ```
 
+## From a release
+
+It needs `warden` v0.7.0-dev.9 or later, and no Go. Take your host's file from
+the [releases](https://github.com/buildwarden/buildwarden-driver-qemu/releases),
+and its registry entry, which has the file's digest:
+
+| Host | `host` below |
+|---|---|
+| macOS on Apple silicon | `darwin-arm64` |
+| Linux on x86-64 | `linux-amd64` |
+| Linux on arm64 | `linux-arm64` |
+
+```sh
+version=v1.0.0-dev.1
+host=darwin-arm64
+base=https://github.com/buildwarden/buildwarden-driver-qemu/releases/download/$version
+curl -fLO $base/warden-driver-qemu-$host
+curl -fLO $base/registry-entry-qemu-$host.json
+grep "sha256:$(shasum -a 256 warden-driver-qemu-$host | cut -d' ' -f1)\"" registry-entry-qemu-$host.json
+```
+
+The last line prints the entry's `location` when the file has the digest there,
+and nothing when it has not (`sha256sum` does as well as `shasum -a 256`). The
+digest shows that the file is the one released, not who made it: nothing is
+signed. Then save the file as `warden-driver-qemu` beside `warden`, or in a
+directory on `PATH`:
+
+```sh
+chmod +x warden-driver-qemu-$host
+mv warden-driver-qemu-$host "$(dirname "$(command -v warden)")/warden-driver-qemu"
+warden driver list               # qemu, and where it was found
+warden doctor --driver qemu
+```
+
+A Mac refuses to run the file when a browser downloaded it, as it is not
+notarized. One that `curl` downloaded runs.
+
+No build has been run on an arm64 Linux host: that file passed the driver
+contract's static checks on one, and nothing more.
+
+## From source
+
+This builds the driver with `warden` beside it, both at the kit pin: the
+version of `github.com/buildwarden/buildwarden` that `go.mod` requires.
+
 Building needs Go (the version `go.mod` names), `curl`, `cpio`, `gzip`, `tar`
 and `sha256sum` or `shasum`, and the first time the network: `make build`
 downloads the build VM's kernel and busybox once.
 
-## First-time QEMU Setup
+### First-time QEMU Setup
 
 ```sh
 make build                       # dist/: the driver, with its guest files, and warden
@@ -39,7 +84,10 @@ dist/warden driver list          # qemu: beside warden
 `dist/warden` finds `dist/warden-driver-qemu` beside itself and runs it. The
 driver is one file, about 43 MB for x86-64 Linux and 39 MB for an arm64 Mac:
 to install it elsewhere, copy it beside another `warden` or into a directory on
-`PATH`.
+`PATH`. It says that its version is `dev`; `make build VERSION=<version>` gives it
+another. `GOOS` and `GOARCH` build it for another host.
+
+## The relay
 
 The relay is not built: the first build downloads the driver's relay release
 into `~/.cache/warden`. For a host with no way to it, see `relay_source` in

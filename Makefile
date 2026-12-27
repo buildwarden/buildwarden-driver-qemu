@@ -1,14 +1,19 @@
 # The qemu driver's build, its guest files, its checks and the driver
 # contract's suite. Every program that is not the driver (warden, warden-io
 # and driver-conformance) is built from buildwarden at the kit pin, the
-# version go.mod requires, and never from a checkout. test and lint honour
-# GOOS.
+# version go.mod requires, and never from a checkout. Every target honours GOOS
+# and GOARCH, from the environment or make's command line.
 
 KIT := github.com/buildwarden/buildwarden
+# The recipes' environment has them; $(shell) does not get what make exports
+# before GNU make 4.4, and macOS has 3.81, so it is told. Go takes an empty one
+# as unset.
+export GOOS GOARCH
+GO_ENV := GOOS="$(GOOS)" GOARCH="$(GOARCH)" go env
 # EXE is ".exe" when the target OS is Windows; go env GOEXE follows GOOS.
-EXE := $(shell go env GOEXE)
+EXE := $(shell $(GO_ENV) GOEXE)
 # The guests run the architecture the driver is built for.
-ARCH := $(shell go env GOARCH)
+ARCH := $(shell $(GO_ENV) GOARCH)
 # As Alpine and QEMU name it.
 MACHINE_ARCH := $(if $(filter amd64,$(ARCH)),x86_64,$(if $(filter arm64,$(ARCH)),aarch64,$(ARCH)))
 
@@ -20,11 +25,16 @@ GUESTFILES := internal/qemu/guestfiles
 # dist/warden-driver-qemu, one file with its guest files inside, and from the
 # pin dist/warden, which finds the driver beside itself, both without cgo. The
 # relay is not built: the driver takes a release of it (docs/driver.md, "The
-# relay"). It sets no version: the driver says dev.
+# relay"). VERSION is the driver's version, which a release gives
+# (docs/releasing.md); unset, the driver says dev. -trimpath leaves the
+# builder's paths out of the driver.
+VERSION ?=
+VERSION_FLAGS := $(if $(VERSION),-ldflags "-X \
+	github.com/buildwarden/buildwarden-driver-qemu/internal/qemu.Version=$(VERSION)")
 build: assets
 	@mkdir -p dist
-	CGO_ENABLED=0 go build -tags guestfiles -o dist/warden-driver-qemu$(EXE) \
-		./cmd/warden-driver-qemu
+	CGO_ENABLED=0 go build -tags guestfiles -trimpath $(VERSION_FLAGS) \
+		-o dist/warden-driver-qemu$(EXE) ./cmd/warden-driver-qemu
 	CGO_ENABLED=0 go build -o dist/warden$(EXE) $(KIT)/cmd/warden
 
 # The five guest files, for the architecture the driver is built for:

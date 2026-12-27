@@ -190,7 +190,7 @@ jobs:
           | Linux on arm64 | \`warden-driver-qemu-linux-arm64\` | The driver contract's static checks, on this file. No build has been run on such a host |
           | macOS on Apple silicon | \`warden-driver-qemu-darwin-arm64\` | Built on Linux and not run on a Mac: the files inside it, and that its source states what its entry does. It is not notarized |
 
-          It needs QEMU, and \`warden\` v0.7.0-dev.9 or later. To install it, with \`<host>\` one of \`linux-amd64\`, \`linux-arm64\` and \`darwin-arm64\`:
+          It needs QEMU, and \`warden\` later than v0.7.0-dev.9. To install it, with \`<host>\` one of \`linux-amd64\`, \`linux-arm64\` and \`darwin-arm64\`:
 
           \`\`\`sh
           host=<host>

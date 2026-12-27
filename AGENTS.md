@@ -151,8 +151,9 @@ KVM) validate, from this repository at the pushed head, with no other
       DRIVER_CONFORMANCE_FLAGS="--tier static"`. For the Mac's file this is the
       only run of the static tier.
     - With that directory first on `PATH`, `warden` in another and no `go`
-      there: `doctor` ends with `ok`, and a direct-boot build and a `FROM
-      alpine:3.21` build pass, with `warden inspect`.
+      there: `doctor` ends with `ok`; `warden image prepare --driver qemu
+      alpine:3.21`, then a direct-boot build and one with `--image` on the file
+      that prints pass, each with `--script`, and `warden inspect` on both.
 
 `qemu-any`, an arm64 Linux host, waits for a machine.
 

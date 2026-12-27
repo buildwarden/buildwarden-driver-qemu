@@ -26,7 +26,7 @@ sudo usermod -aG kvm $USER       # then log in again
 
 ## From a release
 
-It needs `warden` v0.7.0-dev.9 or later, and no Go. Take your host's file from
+It needs `warden` later than v0.7.0-dev.9, and no Go. Take your host's file from
 the [releases](https://github.com/buildwarden/buildwarden-driver-qemu/releases),
 and its registry entry, which has the file's digest:
 

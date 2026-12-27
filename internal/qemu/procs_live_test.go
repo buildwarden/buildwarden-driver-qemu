@@ -4,6 +4,7 @@ package qemu
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,10 @@ import (
 // sleeper starts a copy of the test binary at path that only sleeps
 // (envTestSleep), with args as its command line, which the test kills at
 // its end if reap did not, and returns it as the host's process table has
-// it.
+// it. It reads the table only once the copy has said that it sleeps: until
+// then the table may still show what the child was before its exec, and
+// Start's return does not promise otherwise (Linux sets the command name,
+// which processesPrefixed goes by, after Start can have returned).
 func sleeper(t *testing.T, path string, args ...string) (*exec.Cmd, process) {
 	t.Helper()
 	exe, err := os.Executable()
@@ -34,10 +38,18 @@ func sleeper(t *testing.T, path string, args ...string) (*exec.Cmd, process) {
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Env = append(os.Environ(), envTestSleep+"=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+	said := make([]byte, len(sleeping))
+	if _, err := io.ReadFull(stdout, said); err != nil || string(said) != sleeping {
+		t.Fatalf("the child said %q, %v, want %q", said, err, sleeping)
+	}
 	started, found, err := processStarted(cmd.Process.Pid)
 	if err != nil || !found {
 		t.Fatalf("the child is not in the process table: %v, %v", found, err)
@@ -45,6 +57,9 @@ func sleeper(t *testing.T, path string, args ...string) (*exec.Cmd, process) {
 	exe, err = processExecutable(cmd.Process.Pid)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if filepath.Base(exe) != filepath.Base(path) {
+		t.Fatalf("the process table has the child running %s, want %s", exe, path)
 	}
 	return cmd, process{PID: cmd.Process.Pid, Started: started, Executable: exe,
 		Args: args}

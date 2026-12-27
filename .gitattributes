@@ -1,0 +1,2 @@
+# Compared byte for byte: a CRLF checkout on Windows would fail the test.
+tools/statement/testdata/** text eol=lf

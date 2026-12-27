@@ -17,31 +17,57 @@ import (
 	"github.com/buildwarden/buildwarden/driver/linuxguest"
 )
 
-// Version is the driver's version: dev unless set at link time. describe
-// reports it, and cmd/warden-driver-qemu gives it to the kit for the layer
-// stamp (driver.PreparedBy).
-var Version = "dev"
+// devVersion is the version of a driver that no release made.
+const devVersion = "dev"
+
+// Version is the driver's version: dev unless set at link time, as make build
+// does with its VERSION. describe reports it, and cmd/warden-driver-qemu gives
+// it to the kit for the layer stamp (driver.PreparedBy).
+var Version = devVersion
 
 // BugURL is where the driver's defects are reported.
 const BugURL = "https://github.com/buildwarden/buildwarden-driver-qemu/issues/new"
 
-// Instructions is the page describe gives for what the driver needs on the
-// host: this repository's installation page.
-const Instructions = "https://github.com/buildwarden/buildwarden-driver-qemu/" +
-	"blob/main/docs/installation.md"
+// instructions is the page describe gives for what the driver needs on the
+// host: this repository's installation page, at the tag of a released version,
+// so that it says what that driver needs whatever later ones do, and on main
+// for a dev build.
+func instructions(version string) string {
+	ref := "main"
+	if version != devVersion {
+		ref = "v" + version
+	}
+	return "https://github.com/buildwarden/buildwarden-driver-qemu/blob/" + ref +
+		"/docs/installation.md"
+}
 
 // The systems the driver runs guests of and prepares images for; the first is
 // the default.
 var systems = []string{"linux", "windows"}
 
-// guests are the guests describe states: a virtual machine of each system,
-// of the host's architecture.
-func guests() []string {
-	var out []string
+// describeOn is what describe states of the driver built for the architecture
+// goarch, whichever this one is: the guests, a virtual machine of each system
+// and that architecture, and the programs it needs. Nothing else that describe
+// says depends on the platform.
+func describeOn(goarch string) drivercmd.Describe {
+	ds := drivercmd.Describe{Name: "qemu", Version: Version, Vendor: "buildwarden",
+		BugURL: BugURL,
+		// What checkPrereqs and a build look up on PATH, on every host.
+		External: &drivercmd.External{
+			Executables:  []string{qemuProgram(qemuArch(goarch)), "qemu-img"},
+			Instructions: instructions(Version)}}
 	for _, s := range systems {
-		out = append(out, "vm:"+s+"/"+runtime.GOARCH)
+		ds.Guests = append(ds.Guests, "vm:"+s+"/"+goarch)
 	}
-	return out
+	return ds
+}
+
+// Statement is what describe states of this driver built for the platform goos
+// and goarch, the members a registry's entry takes from it. A release needs it
+// for the file its machine cannot run (tools/statement).
+func Statement(goos, goarch string) (*drivercmd.Statement, error) {
+	ds := describeOn(goarch)
+	return ds.Statement(goos + "/" + goarch)
 }
 
 // Command is the qemu driver as the kit runs it
@@ -49,17 +75,12 @@ func guests() []string {
 // drivercmd.Main(qemu.Command()). It lists no setup and no clean: qemu needs
 // no host setup, and what a dead build left is reap's to remove.
 func Command() *drivercmd.Driver {
+	ds := describeOn(runtime.GOARCH)
+	ds.Capabilities = drivercmd.Capabilities{Keep: "stopped", ImageOS: systems,
+		DefaultImageOS: systems[0], RelayShapes: []string{relayEntry}}
+	ds.Settings = Settings
 	return &drivercmd.Driver{
-		Describe: drivercmd.Describe{Name: "qemu", Version: Version,
-			Vendor: "buildwarden", BugURL: BugURL, Guests: guests(),
-			// What checkPrereqs and a build look up on PATH, on every host.
-			External: &drivercmd.External{
-				Executables:  []string{qemuProgram(hostQEMUArch()), "qemu-img"},
-				Instructions: Instructions},
-			Capabilities: drivercmd.Capabilities{Keep: "stopped",
-				ImageOS:        systems,
-				DefaultImageOS: systems[0], RelayShapes: []string{relayEntry}},
-			Settings: Settings},
+		Describe:  ds,
 		Preflight: preflightCommand,
 		Run:       runCommand,
 		Reap:      reap,

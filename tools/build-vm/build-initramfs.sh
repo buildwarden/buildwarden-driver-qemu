@@ -9,7 +9,8 @@
 # link-channel stamp
 #
 # Dependencies: curl, cpio, gzip, tar, go, sha256sum or shasum
-# Usage: make assets, which runs
+# Usage: make assets, which make build runs. It copies the output to where the
+#        driver embeds it from, and runs
 #        ARCH=x86_64 ./tools/build-vm/build-initramfs.sh
 
 set -eu

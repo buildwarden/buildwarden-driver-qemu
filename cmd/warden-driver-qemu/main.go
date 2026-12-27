@@ -1,8 +1,8 @@
 // Command warden-driver-qemu is the qemu driver
 // (specs/driver-contract/v1.md in buildwarden/buildwarden): warden runs it to
 // build in QEMU VMs, Linux or Windows guests, on macOS and Linux hosts.
-// warden finds it on PATH or beside itself, and it finds its boot assets and
-// guest binaries beside itself.
+// warden finds it on PATH or beside itself. It is one file: make build embeds
+// its guest files in it.
 package main
 
 import (

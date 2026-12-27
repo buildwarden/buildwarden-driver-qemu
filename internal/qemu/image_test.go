@@ -313,14 +313,15 @@ func TestIsHostPath(t *testing.T) {
 	}
 }
 
-// fakeDisk replaces the overlay and the seed, which need qemu-img and the
-// guest binaries, with files of their names.
+// fakeDisk replaces the overlay and the seed, which need qemu-img and an ISO
+// tool, with files of their names, and gives the driver its guest files.
 func fakeDisk(t *testing.T) {
 	t.Helper()
+	haveGuestFiles(t)
 	overlay, seed := createOverlay, linuxSeed
 	t.Cleanup(func() { createOverlay, linuxSeed = overlay, seed })
 	createOverlay = func(_, path string) error { return os.WriteFile(path, nil, 0o644) }
-	linuxSeed = func(workDir, _ string, _ buildlink.Link) (string, string, error) {
+	linuxSeed = func(workDir string, _ []byte, _ buildlink.Link) (string, string, error) {
 		return filepath.Join(workDir, "seed"), filepath.Join(workDir, "seed.iso"), nil
 	}
 }

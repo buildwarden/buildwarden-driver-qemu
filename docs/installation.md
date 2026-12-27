@@ -24,21 +24,22 @@ apt install qemu-system-arm qemu-utils qemu-efi-aarch64
 sudo usermod -aG kvm $USER       # then log in again
 ```
 
-Building needs Go (the version `go.mod` names), and the boot assets need
-`curl`, `cpio`, `gzip`, `tar` and `sha256sum` or `shasum`.
+Building needs Go (the version `go.mod` names), `curl`, `cpio`, `gzip`, `tar`
+and `sha256sum` or `shasum`, and the first time the network: `make build`
+downloads the build VM's kernel and busybox once.
 
 ## First-time QEMU Setup
 
 ```sh
-make build                       # dist/: the driver, warden, the guest binaries
-make assets                      # dist/: the build VM's kernel and initramfs
+make build                       # dist/: the driver, with its guest files, and warden
 dist/warden doctor --driver qemu
 dist/warden driver list          # qemu: beside warden
 ```
 
-`dist/warden` finds `dist/warden-driver-qemu` beside itself and runs it, and
-the driver finds its boot assets and guest binaries beside itself. To install
-them elsewhere, copy the whole of `dist/` together.
+`dist/warden` finds `dist/warden-driver-qemu` beside itself and runs it. The
+driver is one file, about 43 MB for x86-64 Linux and 39 MB for an arm64 Mac:
+to install it elsewhere, copy it beside another `warden` or into a directory on
+`PATH`.
 
 The relay is not built: the first build downloads the driver's relay release
 into `~/.cache/warden`. For a host with no way to it, see `relay_source` in
@@ -48,7 +49,12 @@ into `~/.cache/warden`. For a host with no way to it, see `relay_source` in
 
 A build refuses a direct-boot initramfs whose link-channel stamp is missing
 or stale, and `warden doctor --driver qemu` reports it, naming the rebuild:
-`make assets in buildwarden-driver-qemu`.
+`make build in buildwarden-driver-qemu`.
+
+A driver from before it was one file read `build-vm-*` and `warden-io-*` beside
+itself in `dist/`. Nothing reads them now, and they can be removed; `warden
+image verify` then names each of the kernel and initramfs it had recorded
+`missing` once.
 
 A driver from before it ran a relay release left `relay-vm-vmlinuz`,
 `relay-vm-initramfs.cpio.gz` and `warden-relay-linux-*` in `dist/`: nothing

@@ -17,21 +17,17 @@ func isWindowsGuest(req *driver.BuildRequest) bool {
 	return strings.EqualFold(req.GuestOS, "windows")
 }
 
-// windowsSeedDir builds the WARDEN seed directory: warden-io.exe plus the
-// first-boot bootstrap the prepared image's startup task runs.
-func windowsSeedDir(workDir, goarch string, link buildlink.Link) (string, error) {
+// windowsSeedDir builds the WARDEN seed directory: wardenIO as warden-io.exe,
+// plus the first-boot bootstrap the prepared image's startup task runs.
+func windowsSeedDir(workDir string, wardenIO []byte, link buildlink.Link) (string, error) {
 	seedDir := filepath.Join(workDir, "wardenseed")
 	if err := os.MkdirAll(seedDir, 0755); err != nil {
 		return "", err
 	}
 
-	agentBin, err := driver.GuestBinary("warden-io", "windows", goarch)
-	if err != nil {
-		return "", err
-	}
-	if err := driver.CopyFile(
-		agentBin, filepath.Join(seedDir, "warden-io.exe")); err != nil {
-		return "", fmt.Errorf("copying warden-io.exe to seed: %w", err)
+	if err := os.WriteFile(
+		filepath.Join(seedDir, "warden-io.exe"), wardenIO, 0755); err != nil {
+		return "", fmt.Errorf("writing warden-io.exe to seed: %w", err)
 	}
 
 	runPS := filepath.Join(seedDir, "warden-run.ps1")

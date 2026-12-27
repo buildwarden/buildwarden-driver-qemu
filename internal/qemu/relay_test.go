@@ -223,6 +223,7 @@ func TestSizeRefusedBeforeTheRelay(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the driver refuses a Windows host first")
 	}
+	haveGuestFiles(t)
 	onPath(t, "qemu-system-"+hostQEMUArch(), "qemu-img")
 	noKVM(t)
 	useHostMemory(t, 2048)
@@ -270,6 +271,7 @@ func TestKVM(t *testing.T) {
 			"in again" {
 		t.Errorf("%q (%s)", msg(err), fix(err))
 	}
+	haveGuestFiles(t)
 	onPath(t, "qemu-system-"+hostQEMUArch(), "qemu-img")
 	if err := New().Preflight(&driver.BuildRequest{GuestOS: "linux"}); msg(err) == "" ||
 		!strings.Contains(msg(err), "is not usable by this user") {
@@ -411,7 +413,7 @@ func TestRunRefusesTheSizeBeforeQEMU(t *testing.T) {
 	onPath(t, binary, "qemu-img")
 	noKVM(t)
 	useHostMemory(t, 2048)
-	haveBuildAssets(t)
+	haveGuestFiles(t)
 	old := getRelay
 	getRelay = func(_ context.Context, q relaysource.Request) (*relaysource.Relay, error) {
 		if q.Dir == "" || !strings.HasPrefix(q.Dir, dir) {
@@ -435,40 +437,5 @@ func TestRunRefusesTheSizeBeforeQEMU(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
 		t.Errorf("the build left %v", left)
-	}
-}
-
-// haveBuildAssets gives the driver its direct-boot assets, with a current
-// stamp, and returns their directory.
-func haveBuildAssets(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	old := assetsDir
-	assetsDir = func() (string, error) { return dir, nil }
-	t.Cleanup(func() { assetsDir = old })
-	writeFile(t, filepath.Join(dir, buildKernel), "k")
-	writeFile(t, filepath.Join(dir, buildInitrd), "i")
-	writeFile(t, filepath.Join(dir, buildInitrd+".link-channel"), "WARDEN_LINK_CHANNEL=1\n")
-	return dir
-}
-
-// The direct-boot assets are the driver's own, beside it: with either gone
-// they are not found, and a stamp that is not current is refused.
-func TestBuildAssetsBesideTheDriver(t *testing.T) {
-	dir := haveBuildAssets(t)
-	kernel, initrd := filepath.Join(dir, "build-vm-vmlinuz"),
-		filepath.Join(dir, "build-vm-initramfs.cpio.gz")
-	if k, i, err := New().resolveBuildAssets(); err != nil || k != kernel || i != initrd {
-		t.Errorf("%q, %q, %v", k, i, err)
-	}
-	_ = os.Remove(initrd + ".link-channel")
-	if _, _, err := New().resolveBuildAssets(); fix(err) != rebuildDirectBoot {
-		t.Errorf("no stamp: %v", err)
-	}
-	_ = os.Remove(initrd)
-	if _, _, err := New().resolveBuildAssets(); !strings.Contains(msg(err),
-		"qemu build VM boot assets (kernel + initramfs) not found") ||
-		!strings.Contains(fix(err), "make assets") {
-		t.Errorf("no initramfs: %q (%s)", msg(err), fix(err))
 	}
 }

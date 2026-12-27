@@ -2,7 +2,7 @@
 
 // Command build-link is make build-link: the qemu driver's native proof of
 // the build link (DRV-83, cases 1 to 4; docs/driver.md, "The build link"),
-// run on a macOS or Linux host after make build and make assets, as the
+// run on a macOS or Linux host after make build, as the
 // user builds run as (no root). It drives dist/warden with the driver
 // beside it, in four configurations (direct boot, a cached image, --image
 // and a host-path FROM): build B holds a second build on its own /30 while
@@ -88,11 +88,9 @@ type prog struct {
 
 // The files the run needs, and what makes each.
 var needed = map[string]string{
-	"dist/warden":                     "make build, then make build-link,",
-	"dist/warden-driver-qemu":         "make build, then make build-link,",
-	"dist/build-link-probe":           "make build-link, which builds it,",
-	"dist/build-vm-vmlinuz":           "make assets, then make build-link,",
-	"dist/build-vm-initramfs.cpio.gz": "make assets, then make build-link,",
+	"dist/warden":             "make build, then make build-link,",
+	"dist/warden-driver-qemu": "make build, then make build-link,",
+	"dist/build-link-probe":   "make build-link, which builds it,",
 }
 
 // start checks that the run can start and makes its evidence directory.

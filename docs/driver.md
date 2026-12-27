@@ -13,7 +13,9 @@ the driver contract. `warden` finds it on `PATH`, else beside itself, and
 then runs it in place of the copy linked into `warden`, which is frozen;
 `warden driver list` shows which runs
 ([Where a driver comes from](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/drivers.md#where-a-driver-comes-from)).
-[Installation](installation.md) builds it with `warden` beside it.
+[Installation](installation.md) builds it with `warden` beside it. It is one
+file: what it puts into a build VM is embedded in it when it is built
+([Setup](#setup)), so it can be copied anywhere by itself.
 
 ## Requirements
 
@@ -54,19 +56,37 @@ dnf install qemu-system-aarch64 qemu-img edk2-aarch64     # arm64
 
 ## Setup
 
-Build the build VM's direct-boot kernel and initramfs, for the host's
-architecture, in this repository:
+Build the driver in this repository:
 ```sh
-make assets
+make build
 ```
 
-It runs [`tools/build-vm`](../tools/build-vm/), which downloads Alpine's
-`linux-virt` kernel and busybox, each at a version and a SHA-256 pinned there
-per architecture. It puts the result in `dist/` beside `warden-driver-qemu`,
-under the names the driver looks for: `build-vm-vmlinuz`,
-`build-vm-initramfs.cpio.gz` and its link-channel stamp. The driver finds them
-beside itself only. There is nothing to build for the relay: the driver takes
+It makes the driver's five guest files, for the architecture the driver is
+built for, and embeds them in `dist/warden-driver-qemu`:
+
+- `warden-io` for Linux guests and for Windows guests, from the kit pin;
+- the direct-boot build VM's kernel and initramfs, and the initramfs's
+  link-channel stamp. [`tools/build-vm`](../tools/build-vm/) makes them from
+  Alpine's `linux-virt` kernel and busybox, each downloaded once at a version
+  and a SHA-256 pinned there per architecture.
+
+`make assets` makes the five files alone. The driver takes them from itself
+and looks nowhere else: not beside itself, in a cache or in a source tree. One
+built without them, by a plain `go build`, refuses every build and `doctor`:
+
+```
+[warden] ERROR: this warden-driver-qemu was built without its guest files
+  To fix: build it with 'make build' in buildwarden-driver-qemu, which embeds them
+```
+
+There is nothing to build for the relay: the driver takes
 [a release of it](#the-relay).
+
+A direct-boot build boots copies of the kernel and initramfs that the driver
+writes into the build's work directory, which go with it. So `warden inspect
+--verify-disks` shows both as `[missing]` after the build, unless it ran with
+`--keep-vms`. That is no failure: the ledger holds their digests, and
+`warden image verify` does not list them.
 
 The relay's DNS resolvers go in its claim: `[vm] dns` when set, else the
 host's `/etc/resolv.conf` (the primary resolvers macOS writes there, or a
@@ -307,7 +327,7 @@ has none of. Each attempt is in the ledger.
   loopback, whatever its port.
 
 Validated natively on macOS with `make build-link` in this repository, after
-`make build` and `make assets`, without root: DRV-83's cases in four
+`make build`, without root: DRV-83's cases in four
 configurations (`direct`, `cached` from `alpine:3.21`, `image` with
 `--image`, and `from-path` with a host-path `FROM`), what the relay carries
 with `upstream_allow = ["10.0.2.2"]` (`upstream-allow`), and each refusal of
@@ -356,16 +376,21 @@ run (warden-driver-qemu, one process per build):
                     as QEMU does, so a .. after a linked directory resolves as
                     the kernel resolves it
         else a FROM that is not a host path is resolved as a catalog name
+        no guest files embedded -> refuse
         qemu-system-<host arch> and qemu-img on PATH, /dev/kvm usable when there
         is one, a build link no host interface holds, the relay's resolvers
         the relay's five keys, and its VM's size but what depends on the release;
             nothing is downloaded
     save state {run: pid, start time, executable; tmp_root}
     work dir := <tmp_root>/warden-qemu-<build id>-XXXX
-    resolve the build VM: direct boot (assets beside the driver), a cloud image or
-        --image with an overlay, a CIDATA seed and the host's UEFI firmware (none
-        found -> refuse), or a Windows layer (a due refresh starts the detached
-        image-prepare below)
+    resolve the build VM, its guest files the embedded ones:
+        direct boot: the initramfs's stamp is not this kit's channel -> refuse;
+            kernel, initramfs -> <work dir>/build-vm-vmlinuz,
+            build-vm-initramfs.cpio.gz, hashed for the claim on every build
+        a cloud image or --image: an overlay, a CIDATA seed with the Linux
+            warden-io and the host's UEFI firmware (none found -> refuse)
+        a Windows layer: an overlay and a seed with the Windows warden-io (a due
+            refresh starts the detached image-prepare below)
     relay := the linux-vm/v1 entry of relay_source, copied into the work dir and
         checked as relay_verify says
     size := the relay VM's memory and CPUs, from the keys and the release -> or refuse

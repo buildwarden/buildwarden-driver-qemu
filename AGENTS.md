@@ -29,7 +29,8 @@ Before pushing, run `make lint` and `make test`, and `make lint` with
 | The binary's `main` | [`cmd/warden-driver-qemu/`](cmd/warden-driver-qemu/) |
 | The driver: its commands for the kit, run, reap, doctor, images, the background refresh | [`internal/qemu/`](internal/qemu/); `command.go` maps the contract's commands |
 | The relay it runs: the pinned release, its keys, its VM's size, its console | `internal/qemu/relay.go`, `console.go`; the release is [`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay)'s |
-| The direct-boot build VM's kernel and initramfs, and their pins | [`tools/build-vm/`](tools/build-vm/), built by `make assets` |
+| The guest files the driver embeds (`warden-io` for Linux and Windows guests, the direct-boot kernel, initramfs and stamp) | [`internal/qemu/guestfiles/`](internal/qemu/guestfiles/), written there untracked by `make assets`, which `make build` runs; nothing else finds a guest file, and a test in `cmd/warden-driver-qemu` checks that no file names a lookup of the kit's |
+| The direct-boot build VM's kernel and initramfs, and their pins | [`tools/build-vm/`](tools/build-vm/) |
 | The build link's native proof, `make build-link` | [`tools/build-link/`](tools/build-link/): the host program and the guest's probe |
 | What a user reads | [`docs/driver.md`](docs/driver.md) and [`docs/installation.md`](docs/installation.md) |
 | The kit, `warden`, `warden-io` and the contract's suite | `github.com/buildwarden/buildwarden` at the version `go.mod` requires (the kit pin), moved by an ordinary item; `make build` and `make driver-conformance` build them from it |
@@ -51,12 +52,13 @@ image chain's refusals), `tools/build-vm`'s scripts as text, and
 `tools/build-link`'s verdicts from recorded results and its exit 2 when it
 cannot start. CI also runs `make lint` for Linux, macOS and Windows, `make build`, and the driver contract's static tier
 (`make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"`), all on
-Linux.
+Linux. After `make build` it runs `make test-assets`, which checks the five
+files embedded: the only check of the Windows `warden-io`.
 
 How `macos-qemu` (an arm64 Mac) and `linux-kvm` (Ubuntu 24.04 on x86-64, with
 KVM) validate, from this repository at the pushed head, with no other
-`warden-driver-qemu` on `PATH`, after `make test`, `make build` and `make
-assets`, with `dist/warden`. Both run every case but 5, which is
+`warden-driver-qemu` on `PATH`, after `make test` and `make build`, with
+`dist/warden`. Both run every case but 5, which is
 `macos-qemu`'s. Linux guests only: Windows guests are not natively validated
 (`qemu-windows-guests`).
 
@@ -87,12 +89,13 @@ assets`, with `dist/warden`. Both run every case but 5, which is
    relay VM that copy boots: they differ only by the relay (the download line,
    `relay.log`, the relay VM's own refusals and size) and the binary's own
    changes (the driver list's line, the kit's error prefix, the fix texts
-   naming `make assets`, the bug URL, clean's reaping of dead builds, the
+   for its guest files, the direct-boot kernel's and initramfs's lines of
+   `image verify`, the bug URL, clean's reaping of dead builds, the
    teardown when `warden` dies, image list's order beside a vz binary, the
    refresh log's last line, the refusal of `WARDEN_QEMU_BUILD_VNC` and
    `WARDEN_QEMU_BUILD_MONITOR`, and the refusals of an image's backing chain).
 6. The build link: `make build-link` (no `sudo`), with no other QEMU build
-   running, after `make assets`; it exits 0, and its evidence directory is
+   running, after `make build`; it exits 0, and its evidence directory is
    kept with the run's. On `linux-kvm`, whose host has a public address, that
    address has its line, carried and recorded.
 7. The relay's release: a default build twice, with no relay in the cache
@@ -109,6 +112,25 @@ assets`, with `dist/warden`. Both run every case but 5, which is
    `relay_memory_mb = 256` and `relay_cpus = 33` are each refused with no QEMU
    started, and `relay_cpus = 0` by `doctor`. On `macos-qemu` a build with
    `relay_cpus = 32` passes.
+9. One file:
+   - After `make build` alone, copy the driver into an empty directory and
+     `warden` into another, neither with a source tree above it. With the
+     driver's directory first on `PATH`, and no `go` there: `doctor` ends with
+     `ok`; a direct-boot build and a `FROM alpine:3.21` build pass, with
+     `warden inspect`. Each `driver.json` names that copy, and its directory
+     still holds one file. The kernel and initrd digests in the direct-boot
+     record, and `warden-io`'s in the other's seed, are those of the files in
+     `internal/qemu/guestfiles/`.
+   - The same two builds with junk files beside the driver named
+     `build-vm-vmlinuz`, `build-vm-initramfs.cpio.gz`,
+     `build-vm-initramfs.cpio.gz.link-channel` and `warden-io-linux-<arch>`,
+     and above it a `go.mod` that declares buildwarden's module: both pass,
+     with the same digests.
+   - After these, `warden image verify --driver qemu` names no build's work
+     directory.
+   - A driver made by plain `go build ./cmd/warden-driver-qemu` is refused by
+     `doctor` and by a build, with `this warden-driver-qemu was built without
+     its guest files` and its fix, and no QEMU starts.
 
 `qemu-any`, an arm64 Linux host, waits for a machine.
 

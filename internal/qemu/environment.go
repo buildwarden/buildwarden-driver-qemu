@@ -41,10 +41,10 @@ func describeBuild(
 			}
 		}
 	} else {
-		if err := b.AddLayer(ledger.LayerRoleKernel, cfg.Kernel, ""); err != nil {
+		if err := b.AddBootFile(ledger.LayerRoleKernel, cfg.Kernel); err != nil {
 			return nil, err
 		}
-		if err := b.AddLayer(ledger.LayerRoleInitrd, cfg.Initrd, ""); err != nil {
+		if err := b.AddBootFile(ledger.LayerRoleInitrd, cfg.Initrd); err != nil {
 			return nil, err
 		}
 	}

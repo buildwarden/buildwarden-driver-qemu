@@ -16,7 +16,8 @@ the order of the phases:
 
 - `cmd/warden-driver-qemu`: the driver, a binary `warden` runs through the
   driver contract, built on the kit;
-- `internal/qemu`: its code, with its tests;
+- `internal/qemu`: its code, with its tests, and in `guestfiles` the files it
+  embeds for its build VMs;
 - `tools/build-vm`: the script that builds the direct-boot build VM's kernel
   and initramfs, and `tools/win-image-prep`: notes on the Windows install media;
 - `tools/build-link`: `make build-link`, the native proof of the build link
@@ -35,12 +36,11 @@ which the driver downloads ([The relay](docs/driver.md#the-relay)).
 On an arm64 Mac, or an x86-64 or arm64 Linux host, with QEMU and Go:
 
 ```sh
-make build    # dist/: warden-driver-qemu, warden, the guest binaries
-make assets   # dist/: the build VM's kernel and initramfs
+make build    # dist/: warden-driver-qemu, one file with its guest files, and warden
 make test
 make lint
 make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"
-make build-link   # after make build and make assets, on macOS or Linux
+make build-link   # after make build, on macOS or Linux
 ```
 
 `dist/warden` then runs `dist/warden-driver-qemu` for `--driver qemu`; see

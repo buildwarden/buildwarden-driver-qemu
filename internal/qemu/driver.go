@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/buildwarden/buildwarden-driver-qemu/internal/qemu/guestfiles"
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/buildlink"
 	"github.com/buildwarden/buildwarden/driver/linuxguest"
@@ -81,9 +82,9 @@ func (d *Driver) status(msg string) {
 // Preflight is the qemu driver's probe, and the checks its Run makes before
 // it creates anything: a host it runs builds on, no debug knob that reaches
 // into the build VM, the build's image file on the host and its chain
-// (hostImage), the qemu binaries, KVM and the relay VM's size (checkHost), a
-// build link no host interface holds, and the relay's resolvers, which
-// replace req.DNS.
+// (hostImage), its own guest files, the qemu binaries, KVM and the relay VM's
+// size (checkHost), a build link no host interface holds, and the relay's
+// resolvers, which replace req.DNS.
 func (d *Driver) Preflight(req *driver.BuildRequest) error {
 	if err := hostRefusal(runtime.GOOS); err != nil {
 		return err
@@ -267,6 +268,10 @@ func (d *Driver) resolveBuildVMConfig(
 		MemoryMB: driver.OrDefault(req.MemoryMB, 4096),
 	}
 
+	files, err := guestFiles()
+	if err != nil {
+		return nil, err
+	}
 	image, err := hostImage(req)
 	if err != nil {
 		return nil, err
@@ -283,12 +288,10 @@ func (d *Driver) resolveBuildVMConfig(
 			image = chain[len(chain)-1]
 			cfg.BaseChain, cfg.BaseVarsFD = chain, vars
 		} else {
-			k, i, err := d.resolveBuildAssets()
+			cfg.Kernel, cfg.Initrd, err = writeBuildAssets(files, workDir)
 			if err != nil {
 				return nil, fmt.Errorf("resolving build assets: %w", err)
 			}
-			cfg.Kernel = k
-			cfg.Initrd = i
 			cfg.BootArgs = req.Link().BootArgs()
 			return cfg, nil
 		}
@@ -313,13 +316,14 @@ func (d *Driver) resolveBuildVMConfig(
 	// Linux guests use a cloud-init NoCloud (CIDATA) seed.
 	if isWindowsGuest(req) {
 		cfg.Windows = true
-		if err := configureWindowsBuildVM(cfg, workDir, req.Link()); err != nil {
+		if err := configureWindowsBuildVM(cfg, workDir, files.WindowsWardenIO,
+			req.Link()); err != nil {
 			return nil, err
 		}
 		return cfg, nil
 	}
 
-	cfg.SeedDir, cfg.SeedISO, err = linuxSeed(workDir, goArchOf(cfg.Arch), req.Link())
+	cfg.SeedDir, cfg.SeedISO, err = linuxSeed(workDir, files.LinuxWardenIO, req.Link())
 	if err != nil {
 		return nil, err
 	}
@@ -337,11 +341,11 @@ var createOverlay = func(base, overlay string) error {
 	return nil
 }
 
-// linuxSeed writes a Linux build's cloud-init seed directory and its CIDATA
-// ISO in workDir; tests replace it.
-var linuxSeed = func(workDir, goarch string, link buildlink.Link) (dir, iso string,
+// linuxSeed writes a Linux build's cloud-init seed directory, with wardenIO in
+// it, and its CIDATA ISO in workDir; tests replace it.
+var linuxSeed = func(workDir string, wardenIO []byte, link buildlink.Link) (dir, iso string,
 	err error) {
-	dir, err = linuxguest.Seed(workDir, goarch, linuxguest.PowerOff, link)
+	dir, err = linuxguest.SeedFrom(workDir, wardenIO, linuxguest.PowerOff, link)
 	if err != nil {
 		return "", "", fmt.Errorf("generating cloud-init: %w", err)
 	}
@@ -437,9 +441,10 @@ func reportRefreshNotStarted(progress io.Writer, age string, err error, ga strin
 var tryHostLock = driver.TryHostLock
 
 // configureWindowsBuildVM copies the writable UEFI vars and builds the Windows
-// provisioning seed (FAT image) for the build VM, filling cfg.VarsFD and
-// cfg.SeedISO.
-func configureWindowsBuildVM(cfg *buildVMConfig, workDir string, link buildlink.Link) error {
+// provisioning seed (FAT image), with wardenIO in it, for the build VM, filling
+// cfg.VarsFD and cfg.SeedISO.
+func configureWindowsBuildVM(cfg *buildVMConfig, workDir string, wardenIO []byte,
+	link buildlink.Link) error {
 	// Writable UEFI vars carrying the Windows Boot Manager entry that
 	// bcdboot wrote during image prep; copied per-build so the base's
 	// vars store is never mutated.
@@ -460,7 +465,7 @@ func configureWindowsBuildVM(cfg *buildVMConfig, workDir string, link buildlink.
 	}
 	cfg.VarsFD = dstVars
 	cfg.BaseVarsFD = srcVars
-	seedDir, err := windowsSeedDir(workDir, goArchOf(cfg.Arch), link)
+	seedDir, err := windowsSeedDir(workDir, wardenIO, link)
 	if err != nil {
 		return fmt.Errorf("generating windows seed: %w", err)
 	}
@@ -478,10 +483,15 @@ func configureWindowsBuildVM(cfg *buildVMConfig, workDir string, link buildlink.
 	return nil
 }
 
-// checkHost checks what every build needs of this host: the qemu binaries,
-// KVM when it is there, and a relay VM's size it can give, of which the
-// release's own figure is judged once the release is here (relayChoice.size).
+// checkHost checks what every build needs: the driver's own guest files, also
+// for a build that would use only some of them, then of this host the qemu
+// binaries, KVM when it is there, and a relay VM's size it can give, of which
+// the release's own figure is judged once the release is here
+// (relayChoice.size).
 func (d *Driver) checkHost() error {
+	if _, err := guestFiles(); err != nil {
+		return err
+	}
 	if err := d.checkPrereqs(); err != nil {
 		return err
 	}
@@ -595,46 +605,25 @@ func targetArch(req *driver.BuildRequest) string {
 	return hostQEMUArch()
 }
 
-// rebuildDirectBoot is the one-time rebuild of the direct-boot initramfs.
-const rebuildDirectBoot = "make assets in buildwarden-driver-qemu"
+// guestFiles are the files the driver embeds; tests replace it.
+var guestFiles = guestfiles.Get
 
-// The direct-boot build VM's kernel and launcher initramfs, as make assets
-// puts them beside the driver.
+// rebuildDirectBoot is the one-time rebuild of the direct-boot initramfs.
+const rebuildDirectBoot = "make build in buildwarden-driver-qemu"
+
+// The direct-boot build VM's kernel and launcher initramfs in a build's work
+// directory.
 const (
 	buildKernel = "build-vm-vmlinuz"
 	buildInitrd = "build-vm-initramfs.cpio.gz"
 )
 
-// assetsDir is the directory of the running driver, where its assets are;
-// tests replace it.
-var assetsDir = func() (string, error) {
-	exe, err := os.Executable()
-	return filepath.Dir(exe), err
-}
-
-// findBuildAssets finds the direct-boot kernel and initramfs beside the
-// driver. No other place is looked in: a buildwarden source tree, where the
-// linked copy looks, has the Go relay VM's kernel.
-func findBuildAssets() (kernel, initrd string, ok bool) {
-	dir, err := assetsDir()
-	if err != nil {
-		return "", "", false
-	}
-	kernel, initrd = filepath.Join(dir, buildKernel), filepath.Join(dir, buildInitrd)
-	for _, p := range []string{kernel, initrd} {
-		if _, err := os.Stat(p); err != nil {
-			return "", "", false
-		}
-	}
-	return kernel, initrd, true
-}
-
 // directBootStamp describes the direct-boot initramfs's link-channel stamp,
-// with Path empty when the assets are not found.
-func directBootStamp() driver.LauncherStamp {
+// not found in a driver built without its guest files, whose files are nil.
+func directBootStamp(files *guestfiles.Files) driver.LauncherStamp {
 	st := driver.LauncherStamp{What: "qemu direct-boot initramfs", Rebuild: rebuildDirectBoot}
-	if _, initrd, ok := findBuildAssets(); ok {
-		st.Path = initrd + ".link-channel"
+	if files != nil {
+		st.Embedded, st.Content = true, files.Stamp
 	}
 	return st
 }
@@ -642,26 +631,28 @@ func directBootStamp() driver.LauncherStamp {
 // LauncherStamps lists the qemu launcher assets with a link-channel stamp:
 // the direct-boot initramfs (only builds without a disk image use it).
 func LauncherStamps() []driver.LauncherStamp {
-	return []driver.LauncherStamp{directBootStamp()}
+	files, _ := guestFiles() // checkHost refuses a driver without them
+	return []driver.LauncherStamp{directBootStamp(files)}
 }
 
-// resolveBuildAssets finds the direct-boot kernel and initramfs, refusing an
-// initramfs whose init predates the per-build link.
-func (d *Driver) resolveBuildAssets() (kernel, initrd string, err error) {
-	if kernel, initrd, ok := findBuildAssets(); ok {
-		if err := directBootStamp().Check(); err != nil {
-			return "", "", err
-		}
-		return kernel, initrd, nil
+// writeBuildAssets writes the embedded direct-boot kernel and initramfs into
+// the build's work directory, for QEMU to boot, refusing an initramfs whose
+// init predates the per-build link. They go with the work directory: no cache
+// keeps them, as a copy that outlived the build would be one more to check.
+func writeBuildAssets(files *guestfiles.Files, workDir string) (kernel, initrd string,
+	err error) {
+	if err := directBootStamp(files).Check(); err != nil {
+		return "", "", err
 	}
-	return "", "", driver.Fixable(
-		assetsFix+", or pass --image <qcow2> (warden image prepare --driver qemu)",
-		"qemu build VM boot assets (kernel + initramfs) not found")
+	kernel, initrd = filepath.Join(workDir, buildKernel), filepath.Join(workDir, buildInitrd)
+	if err := os.WriteFile(kernel, files.Kernel, 0o600); err != nil {
+		return "", "", fmt.Errorf("writing the kernel: %w", err)
+	}
+	if err := os.WriteFile(initrd, files.Initramfs, 0o600); err != nil {
+		return "", "", fmt.Errorf("writing the initramfs: %w", err)
+	}
+	return kernel, initrd, nil
 }
-
-// assetsFix is how the direct-boot build VM's assets are had.
-const assetsFix = "build them in buildwarden-driver-qemu with make assets, and put " +
-	"them beside warden-driver-qemu"
 
 // hostRefusal refuses a host the driver cannot keep the build link on:
 // Windows, where no child can inherit a socket, so the link would have to be

@@ -589,14 +589,17 @@ func (d *Driver) qemuBinary(arch string) string {
 // it.
 func qemuProgram(arch string) string { return qemuPrefix + arch }
 
-func hostQEMUArch() string {
-	switch runtime.GOARCH {
+func hostQEMUArch() string { return qemuArch(runtime.GOARCH) }
+
+// qemuArch is QEMU's name of the architecture goarch.
+func qemuArch(goarch string) string {
+	switch goarch {
 	case "arm64":
 		return "aarch64"
 	case "amd64":
 		return "x86_64"
 	default:
-		return runtime.GOARCH
+		return goarch
 	}
 }
 

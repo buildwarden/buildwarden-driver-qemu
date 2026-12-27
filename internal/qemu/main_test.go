@@ -1,6 +1,7 @@
 package qemu
 
 import (
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -11,8 +12,13 @@ import (
 // line they need.
 const envTestSleep = "WARDEN_QEMU_TEST_SLEEP"
 
+// sleeping is what such a copy writes to its standard output before it
+// sleeps, so that who started it knows that it runs its own program.
+const sleeping = "sleeping\n"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(envTestSleep) != "" {
+		fmt.Print(sleeping)
 		time.Sleep(10 * time.Minute)
 		os.Exit(0)
 	}

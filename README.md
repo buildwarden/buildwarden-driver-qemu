@@ -19,17 +19,25 @@ the order of the phases:
 - `internal/qemu`: its code, with its tests, and in `guestfiles` the files it
   embeds for its build VMs;
 - `tools/build-vm`: the script that builds the direct-boot build VM's kernel
-  and initramfs, and `tools/win-image-prep`: notes on the Windows install media;
+  and initramfs, and the source of what they hold, which each release offers;
+  `tools/win-image-prep`: notes on the Windows install media;
+- `tools/statement`: what the driver states of itself on each released host;
 - `tools/build-link`: `make build-link`, the native proof of the build link
   ([The build link](docs/driver.md#the-build-link));
-- `docs/`: the [driver's guide](docs/driver.md) and its
-  [installation](docs/installation.md).
+- `docs/`: the [driver's guide](docs/driver.md), its
+  [installation](docs/installation.md) and [how it is released](docs/releasing.md).
 
 `go.mod` requires `github.com/buildwarden/buildwarden` at a commit, the kit
 pin. `warden`, `warden-io` and the contract's conformance suite are taken
 from that pin too, never from a checkout. The relay is a release of
 [`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay),
 which the driver downloads ([The relay](docs/driver.md#the-relay)).
+
+## Installing
+
+Each [release](https://github.com/buildwarden/buildwarden-driver-qemu/releases)
+has the driver as one file per host:
+[From a release](docs/installation.md#from-a-release).
 
 ## Building
 
@@ -51,4 +59,6 @@ requests only, and reaches `main` in the program's landing merge.
 
 ## License
 
-Apache License 2.0; see [LICENSE](LICENSE).
+Apache License 2.0; see [LICENSE](LICENSE). A built driver also holds Alpine's
+Linux kernel and BusyBox, under the GNU General Public License, version 2:
+[their source](tools/build-vm/source-offer.txt).

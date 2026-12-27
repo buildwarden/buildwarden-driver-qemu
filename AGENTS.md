@@ -30,7 +30,9 @@ Before pushing, run `make lint` and `make test`, and `make lint` with
 | The driver: its commands for the kit, run, reap, doctor, images, the background refresh | [`internal/qemu/`](internal/qemu/); `command.go` maps the contract's commands |
 | The relay it runs: the pinned release, its keys, its VM's size, its console | `internal/qemu/relay.go`, `console.go`; the release is [`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay)'s |
 | The guest files the driver embeds (`warden-io` for Linux and Windows guests, the direct-boot kernel, initramfs and stamp) | [`internal/qemu/guestfiles/`](internal/qemu/guestfiles/), written there untracked by `make assets`, which `make build` runs; nothing else finds a guest file, and a test in `cmd/warden-driver-qemu` checks that no file names a lookup of the kit's |
-| The direct-boot build VM's kernel and initramfs, and their pins | [`tools/build-vm/`](tools/build-vm/) |
+| The direct-boot build VM's kernel and initramfs, and their pins | [`tools/build-vm/`](tools/build-vm/); a package moves with its source, in `sources` and `source-offer.txt` there |
+| How the driver is released: tags, a release's files, a dry run, the source kept | [`docs/releasing.md`](docs/releasing.md); `.github/workflows/release.yml`, whose steps common to every driver are the kit's `driver-release` |
+| What `describe` states for a host, for a file that cannot run where it is built | `internal/qemu/command.go`, `describeOn`; [`tools/statement/`](tools/statement/) prints it |
 | The build link's native proof, `make build-link` | [`tools/build-link/`](tools/build-link/): the host program and the guest's probe |
 | What a user reads | [`docs/driver.md`](docs/driver.md) and [`docs/installation.md`](docs/installation.md) |
 | The kit, `warden`, `warden-io` and the contract's suite | `github.com/buildwarden/buildwarden` at the version `go.mod` requires (the kit pin), moved by an ordinary item; `make build` and `make driver-conformance` build them from it |
@@ -48,18 +50,21 @@ driver, linked into `warden`, until its removal; changes are made here.
 table and over live processes (macOS and Linux), the background refresh, the
 relay's keys, size, console and end, the
 build link (the socket pair's ends, the QEMU command lines, the knobs' and the
-image chain's refusals), `tools/build-vm`'s scripts as text, and
+image chain's refusals), `tools/build-vm`'s scripts as text and as far as their
+refusals, the source pinned for what they embed, the built driver's `describe`
+against what its source states, for a release's Mac entry, and
 `tools/build-link`'s verdicts from recorded results and its exit 2 when it
 cannot start. CI also runs `make lint` for Linux, macOS and Windows, `make build`, and the driver contract's static tier
 (`make driver-conformance DRIVER_CONFORMANCE_FLAGS="--tier static"`), all on
 Linux. After `make build` it runs `make test-assets`, which checks the five
-files embedded: the only check of the Windows `warden-io`.
+files embedded: the only check of the Windows `warden-io`. A pull request
+labelled `release` also gets a dry run of the release.
 
 How `macos-qemu` (an arm64 Mac) and `linux-kvm` (Ubuntu 24.04 on x86-64, with
 KVM) validate, from this repository at the pushed head, with no other
 `warden-driver-qemu` on `PATH`, after `make test` and `make build`, with
 `dist/warden`. Both run every case but 5, which is
-`macos-qemu`'s. Linux guests only: Windows guests are not natively validated
+`macos-qemu`'s, and 10 when the pull request has the label `release`. Linux guests only: Windows guests are not natively validated
 (`qemu-windows-guests`).
 
 1. Host: `dist/warden doctor --driver qemu` ends with `ok`; `dist/warden
@@ -131,6 +136,20 @@ KVM) validate, from this repository at the pushed head, with no other
    - A driver made by plain `go build ./cmd/warden-driver-qemu` is refused by
      `doctor` and by a build, with `this warden-driver-qemu was built without
      its guest files` and its fix, and no QEMU starts.
+10. A release's file, from the artifact `release` of the dry run at the pushed
+    head, downloaded as [`docs/releasing.md`](docs/releasing.md), "A dry run",
+    says, its execute permission restored there. `macos-qemu` takes
+    `darwin-arm64` and `linux-kvm` `linux-amd64`:
+    - `go tool driver-release check release/registry-entry-qemu-<os>-<arch>.json
+      release/warden-driver-qemu-<os>-<arch>` passes and says that `describe
+      was run`. On the Mac this is what holds the entry made on Linux.
+    - Copied alone into an empty directory as `warden-driver-qemu`, that file
+      passes `make driver-conformance DRIVER=<it>
+      DRIVER_CONFORMANCE_FLAGS="--tier static"`. For the Mac's file this is the
+      only run of the static tier.
+    - With that directory first on `PATH`, `warden` in another and no `go`
+      there: `doctor` ends with `ok`, and a direct-boot build and a `FROM
+      alpine:3.21` build pass, with `warden inspect`.
 
 `qemu-any`, an arm64 Linux host, waits for a machine.
 

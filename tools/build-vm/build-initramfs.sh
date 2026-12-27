@@ -22,7 +22,8 @@ ROOTFS_DIR="$SCRIPT_DIR/.rootfs"
 
 # Pinned for reproducible assets. Alpine keeps only a branch's current
 # package, so when it moves the download fails: set both the version and each
-# architecture's checksum from the new one.
+# architecture's checksum from the new one, and its source in the file sources,
+# which every release offers.
 # ALPINE_VERSION and BUSYBOX_VERSION match tools/firecracker-vm/build-initramfs.sh
 # in buildwarden.
 ALPINE_VERSION="3.21"
@@ -76,6 +77,28 @@ fetch_apk() {
 
 fetch_apk busybox-static "$BUSYBOX_APK" "$BUSYBOX_SHA256" BUSYBOX
 fetch_apk linux-virt "$LINUX_APK" "$LINUX_SHA256" LINUX
+
+# check_source APK: refuses a package that another source built than the one
+# the file sources pins for it, by what the package says of itself, so that a
+# package is never moved without its source.
+check_source() {
+    # tar stops after the apk's data segment, hence || true.
+    info="$(tar -xzOf "$CACHE_DIR/$1" .PKGINFO 2>/dev/null || true)"
+    recipe="recipe"
+    for field in origin pkgver commit license; do
+        recipe="$recipe $(printf '%s\n' "$info" | sed -n "s/^$field = //p")"
+    done
+    if ! grep -qxF "$recipe" "$SCRIPT_DIR/sources"; then
+        echo "Error: $1 was built from this source, which tools/build-vm/sources" >&2
+        echo "does not have:" >&2
+        echo "  $recipe" >&2
+        echo "Set it there, with its files, and in tools/build-vm/source-offer.txt." >&2
+        exit 1
+    fi
+}
+
+check_source "$BUSYBOX_APK"
+check_source "$LINUX_APK"
 
 echo "Building build-vm initramfs ($ARCH)..."
 rm -rf "$ROOTFS_DIR"
@@ -139,10 +162,11 @@ for mod in \
 done
 rm -rf "$KERNEL_DIR"
 
-# Cross-compile warden-io for the build VM, at the kit pin
+# Cross-compile warden-io for the build VM, at the kit pin, without the
+# builder's paths, as the driver itself
 echo "  Cross-compiling warden-io (linux/$GUEST_GOARCH)..."
 (cd "$REPO_ROOT" && GOOS=linux GOARCH="$GUEST_GOARCH" CGO_ENABLED=0 \
-    go build -ldflags="-s -w" -o "$ROOTFS_DIR/bin/warden-io" \
+    go build -trimpath -ldflags="-s -w" -o "$ROOTFS_DIR/bin/warden-io" \
     github.com/buildwarden/buildwarden/cmd/warden-io)
 
 # Init script

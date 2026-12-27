@@ -10,11 +10,11 @@ network path passes through the relay.
 
 The driver is the program `warden-driver-qemu`, which `warden` runs through
 the driver contract. `warden` finds it on `PATH`, else beside itself, and
-then runs it in place of the copy linked into `warden`, which is frozen;
+then runs it in place of the old copy compiled into `warden`, which is frozen;
 `warden driver list` shows which runs
 ([Where a driver comes from](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/drivers.md#where-a-driver-comes-from)).
-[Installation](installation.md) builds it with `warden` beside it. It is one
-file: what it puts into a build VM is embedded in it when it is built
+[Installation](installation.md) takes it from a release, or builds it with
+`warden` beside it. It is one file: what it puts into a build VM is embedded in it when it is built
 ([Setup](#setup)), so it can be copied anywhere by itself.
 
 ## Requirements
@@ -56,12 +56,13 @@ dnf install qemu-system-aarch64 qemu-img edk2-aarch64     # arm64
 
 ## Setup
 
-Build the driver in this repository:
+Take the driver from a [release](installation.md#from-a-release), or build it in
+this repository:
 ```sh
 make build
 ```
 
-It makes the driver's five guest files, for the architecture the driver is
+`make build` makes the driver's five guest files, for the architecture the driver is
 built for, and embeds them in `dist/warden-driver-qemu`:
 
 - `warden-io` for Linux guests and for Windows guests, from the kit pin;

@@ -34,12 +34,11 @@ chmod 0755 /tmp/build-link-probe 2>/dev/null || busybox chmod 0755 /tmp/build-li
 sleep %d
 `
 
-// config is one configuration of the build VM the cases run in: from, when
-// set, is the FROM line of the build's Containerfile, and image the --image
-// flag's value; blocks is how many virtio disks the guest has.
+// config is one configuration of the build VM the cases run in: image is the
+// --image flag's value, when set; blocks is how many virtio disks the guest has.
 type config struct {
-	name, from, image string
-	blocks            int
+	name, image string
+	blocks      int
 }
 
 // running is a warden build started in the background.
@@ -51,8 +50,8 @@ type running struct {
 	code      int
 }
 
-// buildArgs writes a build's context (the probe, its spec, its script and,
-// with from, a Containerfile) under dir and returns warden's arguments for
+// buildArgs writes a build's context (the probe, its spec and its
+// script) under dir and returns warden's arguments for
 // it: its own --tmpdir, its output, its script, extra, and the context.
 func (p *prog) buildArgs(dir string, cfg config, spec report.Spec, hold int,
 	extra ...string) ([]string, error) {
@@ -70,9 +69,6 @@ func (p *prog) buildArgs(dir string, cfg config, spec report.Spec, hold int,
 	js, _ := json.MarshalIndent(spec, "", "  ")
 	files := map[string][]byte{"build-link-probe": probe, "spec.json": js,
 		"build.sh": []byte(fmt.Sprintf(script, hold))}
-	if cfg.from != "" {
-		files["Containerfile"] = []byte("FROM " + cfg.from + "\n")
-	}
 	for f, b := range files {
 		if err := os.WriteFile(filepath.Join(ctx, f), b, 0o755); err != nil {
 			return nil, err

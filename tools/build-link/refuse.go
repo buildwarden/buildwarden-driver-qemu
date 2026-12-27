@@ -12,13 +12,13 @@ import (
 	"github.com/buildwarden/buildwarden-driver-qemu/tools/build-link/report"
 )
 
-// refusalCase is one build the driver must refuse: with env added, --image,
-// a Containerfile's FROM, and what its output must say.
+// refusalCase is one build the driver must refuse: with env added, --image, and
+// what its output must say.
 type refusalCase struct {
-	what        string
-	env         []string
-	image, from string
-	want        []string
+	what  string
+	env   []string
+	image string
+	want  []string
 	// direct, when set, is the port of the host's listeners the refused
 	// image's backing names, which must receive nothing.
 	direct int
@@ -27,7 +27,7 @@ type refusalCase struct {
 }
 
 // refusals runs each refusal of the build link, as a refuse line: the
-// knobs, the image chains and the host-path FROM. overlay is the cached
+// knobs and the images. overlay is the cached
 // configuration's build B's overlay, while B runs, or "" and why not.
 func (p *prog) refusals(s *setup, overlay, whyNoOverlay string) {
 	dir := filepath.Join(p.out, "refuse")
@@ -53,7 +53,6 @@ func (p *prog) refusals(s *setup, overlay, whyNoOverlay string) {
 	whyJSON := img("json.qcow2", "-u", "-b",
 		`json:{"file":{"driver":"file","filename":"/etc/hosts"}}`, "-F", "raw")
 	whyData := img("data.qcow2", "-o", "data_file="+filepath.Join(dir, "data.raw"))
-	whySound := img("sound.qcow2")
 	whyOverlay := whyNoOverlay
 	if overlay != "" {
 		whyOverlay = img("overlay.qcow2", "-u", "-b", overlay, "-F", "qcow2")
@@ -73,15 +72,10 @@ func (p *prog) refusals(s *setup, overlay, whyNoOverlay string) {
 		{what: "--image with a json: backing", image: path("json.qcow2"),
 			want: []string{"json:", plain}, why: whyJSON},
 		{what: "--image with an external data file", image: path("data.qcow2"),
-			want: []string{"(--image)", "has an external data file"}, why: whyData},
+			want: []string{"build image ", "has an external data file"}, why: whyData},
 		{what: "--image over a running build's overlay", image: path("overlay.qcow2"),
 			want: []string{"is in a qemu build's work directory"}, why: whyOverlay},
-		{what: "a host-path FROM with an external data file", from: path("data.qcow2"),
-			want: []string{"(FROM)", "has an external data file"}, why: whyData},
-		{what: "--image with a host-path FROM", image: path("sound.qcow2"),
-			from: path("sound.qcow2"), want: []string{"both name the build's image"},
-			why: whySound},
-		{what: "a host-path FROM that names no file", from: path("missing.qcow2"),
+		{what: "--image that names no file", image: path("missing.qcow2"),
 			want: []string{"no such file"}},
 	} {
 		p.refuse(rc)
@@ -95,7 +89,7 @@ func (p *prog) refuse(rc refusalCase) {
 		return
 	}
 	dir := p.newDir("refuse")
-	args, err := p.buildArgs(dir, config{name: "refuse", from: rc.from, image: rc.image},
+	args, err := p.buildArgs(dir, config{name: "refuse", image: rc.image},
 		report.Spec{}, 0, "--timeout", "10m")
 	if err != nil {
 		p.print(notRun("refuse", rc.what, err.Error()))

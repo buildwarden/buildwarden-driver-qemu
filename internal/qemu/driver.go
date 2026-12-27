@@ -277,9 +277,6 @@ func (d *Driver) resolveBuildVMConfig(
 		return nil, err
 	}
 	if image == "" {
-		image = linuxguest.RequestImage(req)
-	}
-	if image == "" {
 		if isWindowsGuest(req) {
 			chain, vars, err := resolveWindowsBaseImage(cfg.Arch, req, d.configFile)
 			if err != nil {

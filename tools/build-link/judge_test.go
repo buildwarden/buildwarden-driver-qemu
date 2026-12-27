@@ -482,8 +482,8 @@ func TestJudgeHolders(t *testing.T) {
 }
 
 func TestJudgeRefusal(t *testing.T) {
-	out := "warden: build image /x/data.qcow2 (FROM): has an external data file (d.raw)"
-	want := []string{"(FROM)", "has an external data file"}
+	out := "warden: build image /x/data.qcow2: has an external data file (d.raw)"
+	want := []string{"build image ", "has an external data file"}
 	if l := judgeRefusal("r", 1, out, want, nil, 0, nil); l.result != pass ||
 		l.String() != "refuse r : pass" {
 		t.Errorf("a refusal: %s", l)

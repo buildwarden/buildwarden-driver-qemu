@@ -491,7 +491,7 @@ func judgeVerify(code int, out, cached string) []string {
 	}
 }
 
-// The catalog image the cached configuration builds FROM, and the name of
+// The catalog image the cached configuration builds in, and the name of
 // its file in the driver's image cache.
 const (
 	catalogImage = "alpine:3.21"

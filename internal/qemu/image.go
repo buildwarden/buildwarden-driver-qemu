@@ -14,66 +14,38 @@ import (
 	"github.com/buildwarden/buildwarden/driver"
 )
 
-// A build's image file on the host is the one --image names, else the one a
-// Containerfile's FROM names when its argument is a host path. Either is
-// judged the same way before anything of the build exists (docs/driver.md,
+// A build's image is start.image, a file on the host that the build's user
+// named, or none: the driver's own, a direct boot or the prepared Windows
+// layer. It is judged before anything of the build exists (docs/driver.md,
 // "The build link"): its backing chain, read element by element as files,
 // must be plain local qcow2 or raw files, none with an external data file
 // and none in a qemu build's work directory. Past that check the chain is
 // only read, as a cached image is.
 
-// The sources of a build's image file, as its refusals name them.
-const (
-	sourceImage = "--image"
-	sourceFrom  = "FROM"
-)
-
 // maxChain is the most elements a backing chain judged here may have.
 const maxChain = 16
 
-// isHostPath reports whether a FROM argument is a host path: one that starts
-// with "." or "/", which no image reference does. A bare name (base.qcow2)
-// never is.
-func isHostPath(from string) bool {
-	return strings.HasPrefix(from, ".") || strings.HasPrefix(from, "/")
-}
-
-// hostImage returns the absolute path of the build's image file on the host,
-// --image or else a host-path FROM, once its chain is judged; "" when the
-// build names neither, and its image (a catalog FROM, direct boot or the
-// prepared Windows layer) is resolved as before. --image beside a host-path
-// FROM is refused; --image beside any other FROM is the image.
+// hostImage returns the absolute path of the build's image file once its chain
+// is judged; "" when the build names none.
 func hostImage(req *driver.BuildRequest) (string, error) {
-	fromPath := isHostPath(req.BaseImage)
-	switch {
-	case req.Image != "" && fromPath:
-		return "", driver.Fixable("drop --image, or the host path from the FROM line",
-			"--image %s and the Containerfile's FROM %s both name the build's image",
-			req.Image, req.BaseImage)
-	case req.Image != "":
-		return judgeImage(req.Image, sourceImage)
-	case fromPath:
-		return judgeImage(req.BaseImage, sourceFrom)
+	if req.Image == "" {
+		return "", nil
 	}
-	return "", nil
+	return judgeImage(req.Image)
 }
 
-// judgeImage judges the image file path, named by source, and returns its
-// absolute path. A relative path is the directory warden runs in's, which
-// the driver shares.
-func judgeImage(path, source string) (string, error) {
+// judgeImage judges the image file path and returns its absolute path. A
+// relative path is the directory warden runs in's, which the driver shares.
+func judgeImage(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", driver.Fixable(relativeFix, "build image %s (%s): %v", path, source,
-			err)
+		return "", driver.Fixable(relativeFix, "build image %s: %v", path, err)
 	}
 	if _, err := os.Stat(abs); errors.Is(err, fs.ErrNotExist) {
-		return "", driver.Fixable(relativeFix, "build image %s (%s): no such file", path,
-			source)
+		return "", driver.Fixable(relativeFix, "build image %s: no such file", path)
 	}
 	if bad := judgeChain(abs); bad != nil {
-		return "", driver.Fixable(bad.fix(path),
-			"build image %s (%s): %s", path, source, bad.msg)
+		return "", driver.Fixable(bad.fix(path), "build image %s: %s", path, bad.msg)
 	}
 	return abs, nil
 }

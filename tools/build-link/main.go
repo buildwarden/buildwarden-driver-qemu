@@ -4,10 +4,11 @@
 // the build link (DRV-83, cases 1 to 4; docs/driver.md, "The build link"),
 // run on a macOS or Linux host after make build, as the
 // user builds run as (no root). It drives dist/warden with the driver
-// beside it, in four configurations (direct boot, a cached image, --image
-// and a host-path FROM): build B holds a second build on its own /30 while
-// build A probes everything it could address; then a kept build and a build
-// after it. One more build, with [vm] upstream_allow set to the host's
+// beside it, in three configurations (direct boot, a cached image and an
+// image file over a copy of it, both given with --image): build B holds a
+// second build on its own /30 while build A probes everything it could
+// address; then a kept build and a build after it. One more build, with [vm]
+// upstream_allow set to the host's
 // loopback, probes what the relay then carries. It also runs each refusal of
 // the build link. The host listens on two ports of every address it holds,
 // one that only targets on the link name and one that only targets asked of

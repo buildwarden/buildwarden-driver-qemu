@@ -76,8 +76,8 @@ func Statement(goos, goarch string) (*drivercmd.Statement, error) {
 // no host setup, and what a dead build left is reap's to remove.
 func Command() *drivercmd.Driver {
 	ds := describeOn(runtime.GOARCH)
-	ds.Capabilities = drivercmd.Capabilities{Keep: "stopped", Containerfile: "translate",
-		ImageOS: systems, DefaultImageOS: systems[0], RelayShapes: []string{relayEntry}}
+	ds.Capabilities = drivercmd.Capabilities{Keep: "stopped", ImageOS: systems,
+		DefaultImageOS: systems[0], RelayShapes: []string{relayEntry}}
 	ds.Settings = Settings
 	return &drivercmd.Driver{
 		Describe:  ds,
@@ -120,14 +120,14 @@ func runCommand(ctx context.Context, start *driver.Start, host driver.Host) ([]s
 	return d.Run(ctx, req, start, host)
 }
 
-// requestOf is what the driver's code reads of a start message: the image
-// and the Containerfile's base image, the guest, the staged script, where
-// work directories are made, whether to keep, the shared VM settings of
-// start.vm, which are warden's, and the driver's two ages, from its
-// settings.
+// requestOf is what the driver's code reads of a start message: the image,
+// the guest, the staged script, where work directories are made, whether to
+// keep, the shared VM settings of start.vm, which are warden's, and the
+// driver's two ages, from its settings. start.base_image is a container
+// guest's, which this driver has none of.
 func requestOf(start *driver.Start) (*driver.BuildRequest, error) {
-	req := &driver.BuildRequest{Image: start.Image, BaseImage: start.BaseImage,
-		GuestOS: start.GuestOS, BuildScript: start.BuildScript, TempDir: start.TempDir,
+	req := &driver.BuildRequest{Image: start.Image, GuestOS: start.GuestOS,
+		BuildScript: start.BuildScript, TempDir: start.TempDir,
 		KeepVMs: start.Keep}
 	vm, err := vmSettings(start.VM)
 	if err != nil {

@@ -264,19 +264,19 @@ func refusals(lis *listener) []refusal {
 	}
 }
 
-// Each refusal of the chain check names the image, its source, the element
+// Each refusal of the chain check names the image, the element
 // and the cause, with the fix; and nothing the chain names is connected to.
 func TestJudgeImageRefusals(t *testing.T) {
 	lis := listen(t)
 	for _, r := range refusals(lis) {
 		t.Run(r.name, func(t *testing.T) {
 			path := r.make(t, t.TempDir())
-			_, err := judgeImage(path, sourceImage)
+			_, err := judgeImage(path)
 			var fe *driver.FixableError
 			if !errors.As(err, &fe) || fe.Fix == "" {
 				t.Fatalf("judgeImage = %v, want a fixable error", err)
 			}
-			prefix := "build image " + path + " (--image): "
+			prefix := "build image " + path + ": "
 			if !strings.HasPrefix(fe.Msg, prefix) || !strings.Contains(fe.Msg, r.want) {
 				t.Errorf("message %q, want %q then %q", fe.Msg, prefix, r.want)
 			}
@@ -294,22 +294,11 @@ func TestJudgeImageRefusals(t *testing.T) {
 
 func TestJudgeImageMissing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "gone.qcow2")
-	_, err := judgeImage(path, sourceFrom)
+	_, err := judgeImage(path)
 	var fe *driver.FixableError
-	if !errors.As(err, &fe) || fe.Msg != "build image "+path+" (FROM): no such file" ||
+	if !errors.As(err, &fe) || fe.Msg != "build image "+path+": no such file" ||
 		fe.Fix != relativeFix {
 		t.Errorf("judgeImage = %#v", err)
-	}
-}
-
-// Only a FROM argument that starts with "." or "/" is a host path.
-func TestIsHostPath(t *testing.T) {
-	for from, want := range map[string]bool{"/x.qcow2": true, "./x.qcow2": true,
-		"../x.qcow2": true, ".x.qcow2": true, "base.qcow2": false, "alpine:3.21": false,
-		"": false, "scratch": false, "dir/x.qcow2": false} {
-		if got := isHostPath(from); got != want {
-			t.Errorf("isHostPath(%q) = %v, want %v", from, got, want)
-		}
 	}
 }
 
@@ -326,10 +315,10 @@ func fakeDisk(t *testing.T) {
 	}
 }
 
-// A host-path FROM means exactly what --image with the same path means:
-// absolute, ./, ../ and .x alike, the same verdict, the same build VM
-// command line, and the same message but for the source it names.
-func TestHostPathFromIsImage(t *testing.T) {
+// Every form of an image's path is judged as the file it names, and boots it:
+// absolute, ./, ../, .x and a bare name alike, with the verdict, the fix's form
+// and the build VM's command line of the absolute path.
+func TestImagePathForms(t *testing.T) {
 	haveFirmware(t)
 	fakeDisk(t)
 	lis := listen(t)
@@ -345,6 +334,7 @@ func TestHostPathFromIsImage(t *testing.T) {
 		{"./here.qcow2", "cwd", "here.qcow2"},
 		{"../up.qcow2", ".", "up.qcow2"},
 		{".hidden.qcow2", "cwd", ".hidden.qcow2"},
+		{"bare.qcow2", "cwd", "bare.qcow2"},
 	} {
 		for _, r := range cases {
 			if r.name == "image in a work directory" {
@@ -369,25 +359,26 @@ func TestHostPathFromIsImage(t *testing.T) {
 				if ref == "/abs.qcow2" {
 					ref = at
 				}
-				imgRes, imgErr := hostImage(&driver.BuildRequest{Image: ref})
-				fromRes, fromErr := hostImage(&driver.BuildRequest{BaseImage: ref})
-				if imgRes != fromRes {
-					t.Errorf("--image gives %q, FROM %q", imgRes, fromRes)
+				res, err := hostImage(&driver.BuildRequest{Image: ref})
+				_, absErr := hostImage(&driver.BuildRequest{Image: at})
+				if (err == nil) != (r.want == "") {
+					t.Errorf("verdict %v, want a refusal: %v", err, r.want != "")
 				}
-				if msg(imgErr) != strings.Replace(msg(fromErr), "(FROM)", "(--image)", 1) ||
-					fix(imgErr) != fix(fromErr) {
-					t.Errorf("--image: %q (%s)\nFROM:    %q (%s)", msg(imgErr), fix(imgErr),
-						msg(fromErr), fix(fromErr))
+				// The messages differ by the path as it was given alone.
+				if want := strings.Replace(msg(absErr), "build image "+at+":",
+					"build image "+ref+":", 1); msg(err) != want {
+					t.Errorf("message %q, want %q", msg(err), want)
 				}
-				if (imgErr == nil) != (r.want == "") {
-					t.Errorf("verdict %v, want a refusal: %v", imgErr, r.want != "")
+				if err != nil {
+					return
 				}
-				if imgErr == nil {
-					workDir := filepath.Join(t.TempDir(), "warden-qemu-x-1")
-					a, b := commandLine(t, workDir, ref, ""), commandLine(t, workDir, "", ref)
-					if !slices.Equal(a, b) {
-						t.Errorf("build VM command lines differ:\n%q\n%q", a, b)
-					}
+				if res != at {
+					t.Errorf("the image is %q, want %q", res, at)
+				}
+				workDir := filepath.Join(t.TempDir(), "warden-qemu-x-1")
+				a, b := commandLine(t, workDir, ref), commandLine(t, workDir, at)
+				if !slices.Equal(a, b) {
+					t.Errorf("build VM command lines differ:\n%q\n%q", a, b)
 				}
 			})
 		}
@@ -413,15 +404,15 @@ func fix(err error) string {
 	return ""
 }
 
-// commandLine is the build VM's command line for a Linux build with image
-// and base (FROM), in workDir.
-func commandLine(t *testing.T, workDir, image, base string) []string {
+// commandLine is the build VM's command line for a Linux build with image, in
+// workDir.
+func commandLine(t *testing.T, workDir, image string) []string {
 	t.Helper()
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	d := &Driver{Accel: "tcg", QEMUBinary: "qemu-system-test"}
-	cfg, err := d.resolveBuildVMConfig(&driver.BuildRequest{Image: image, BaseImage: base,
+	cfg, err := d.resolveBuildVMConfig(&driver.BuildRequest{Image: image,
 		GuestOS: "linux"}, workDir)
 	if err != nil {
 		t.Fatal(err)
@@ -430,27 +421,24 @@ func commandLine(t *testing.T, workDir, image, base string) []string {
 	return append(append([]string{}, args...), "base="+cfg.BaseImage)
 }
 
-// --image is the image beside a FROM that is not a host path; beside one that
-// is, the build is refused; a bare name is never a path, even with that file
-// in the directory warden runs in.
-func TestImageBesideFrom(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	writeQCOW2(t, filepath.Join(dir, "base.qcow2"), qimg{})
-	img := filepath.Join(dir, "base.qcow2")
-
-	got, err := hostImage(&driver.BuildRequest{Image: img, BaseImage: "alpine:3.21"})
-	if err != nil || got != img {
-		t.Errorf("--image beside a catalog FROM: %q, %v; want %q", got, err, img)
-	}
-	got, err = hostImage(&driver.BuildRequest{BaseImage: "base.qcow2"})
-	if err != nil || got != "" {
-		t.Errorf("FROM base.qcow2: %q, %v; want no host image", got, err)
-	}
-	_, err = hostImage(&driver.BuildRequest{Image: img, BaseImage: "./base.qcow2"})
-	if msg(err) != "--image "+img+" and the Containerfile's FROM ./base.qcow2 both name "+
-		"the build's image" || fix(err) != "drop --image, or the host path from the FROM line" {
-		t.Errorf("--image beside a host-path FROM: %q (%s)", msg(err), fix(err))
+// A build that names no image boots the kernel the driver embeds. base_image,
+// which held a Containerfile's FROM, is not an image, whether it names a
+// catalog image or a file.
+func TestNoImageIsDirectBoot(t *testing.T) {
+	fakeDisk(t)
+	file := filepath.Join(t.TempDir(), "base.qcow2")
+	writeQCOW2(t, file, qimg{})
+	for _, base := range []string{"", "alpine:3.21", file} {
+		req := &driver.BuildRequest{BaseImage: base, GuestOS: "linux"}
+		if got, err := hostImage(req); err != nil || got != "" {
+			t.Errorf("base_image %q: image %q, %v; want none", base, got, err)
+		}
+		cfg, err := (&Driver{}).resolveBuildVMConfig(req, t.TempDir())
+		if err != nil {
+			t.Errorf("base_image %q: %v", base, err)
+		} else if cfg.Kernel == "" || cfg.BaseImage != "" || cfg.DiskImage != "" {
+			t.Errorf("base_image %q: %+v; want a direct boot", base, cfg)
+		}
 	}
 }
 
@@ -466,21 +454,13 @@ func TestRefusalsComeFirst(t *testing.T) {
 		"monitor": func(t *testing.T, _ *driver.BuildRequest) {
 			t.Setenv("WARDEN_QEMU_BUILD_MONITOR", "/tmp/m.sock")
 		},
-		"image and FROM": func(t *testing.T, req *driver.BuildRequest) {
-			p := filepath.Join(t.TempDir(), "a.qcow2")
-			writeQCOW2(t, p, qimg{})
-			req.Image, req.BaseImage = p, p
-		},
-		"missing FROM": func(_ *testing.T, req *driver.BuildRequest) {
-			req.BaseImage = "/nonexistent/base.qcow2"
+		"missing image": func(_ *testing.T, req *driver.BuildRequest) {
+			req.Image = "/nonexistent/base.qcow2"
 		},
 	}
 	for _, r := range refusals(lis) {
-		cases["--image "+r.name] = func(t *testing.T, req *driver.BuildRequest) {
+		cases["image "+r.name] = func(t *testing.T, req *driver.BuildRequest) {
 			req.Image = r.make(t, t.TempDir())
-		}
-		cases["FROM "+r.name] = func(t *testing.T, req *driver.BuildRequest) {
-			req.BaseImage = r.make(t, t.TempDir())
 		}
 	}
 	for name, set := range cases {

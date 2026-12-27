@@ -3,7 +3,7 @@ module github.com/buildwarden/buildwarden-driver-qemu
 go 1.26.3
 
 require (
-	github.com/buildwarden/buildwarden v0.7.0-dev.9.0.20261226224741-bd4a0daf625b
+	github.com/buildwarden/buildwarden v0.7.0-dev.9.0.20261227180350-4399c9d6b0aa
 	golang.org/x/sys v0.47.0
 )
 

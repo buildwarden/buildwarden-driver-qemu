@@ -65,11 +65,14 @@ KVM) validate, from this repository at the pushed head, with no other
 1. Host: `dist/warden doctor --driver qemu` ends with `ok`; `dist/warden
    driver list` shows the driver beside warden; `dist/warden setup --driver
    qemu` prints its one line.
-2. Builds: a direct-boot build and `warden inspect`; a Containerfile `FROM
-   alpine:3.21` with a `COPY` and an HTTPS fetch, then `warden inspect
-   --verify-disks`; `warden image prepare --driver qemu ubuntu:24.04`, then a
-   build with `--image` on it, `image list` and `image verify`. The build's
-   `driver.json` names the driver beside warden.
+2. Builds, each naming its script with `--script`: a direct-boot build and
+   `warden inspect`; `warden image prepare --driver qemu alpine:3.21`, then a
+   build with `--image` on the file it prints, whose script fetches a file of
+   the context (`warden-io fetch`) and an HTTPS page, then `warden inspect
+   --verify-disks`; the same two steps with `ubuntu:24.04`, `image list` and
+   `image verify`. The build's `driver.json` names the driver beside warden.
+   `--dockerfile` is refused, and so is a build that names nothing in a
+   directory that holds a `Dockerfile` and a `build.sh`; neither starts a QEMU.
 3. Ends: a build ended by `SIGINT` (exit 130) and by `SIGTERM` (exit 1);
    `kill -9` of `warden` mid-build, after which the driver stops both QEMUs
    by itself; `kill -9` of the driver alone, after which `warden` reaps both
@@ -116,7 +119,7 @@ KVM) validate, from this repository at the pushed head, with no other
    - After `make build` alone, copy the driver into an empty directory and
      `warden` into another, neither with a source tree above it. With the
      driver's directory first on `PATH`, and no `go` there: `doctor` ends with
-     `ok`; a direct-boot build and a `FROM alpine:3.21` build pass, with
+     `ok`; a direct-boot build and one in the prepared `alpine:3.21` image pass, with
      `warden inspect`. Each `driver.json` names that copy, and its directory
      still holds one file. The kernel and initrd digests in the direct-boot
      record, and `warden-io`'s in the other's seed, are those of the files in

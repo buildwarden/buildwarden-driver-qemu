@@ -26,12 +26,11 @@ file: what it puts into a build VM is embedded in it when it is built
 - On Linux, `/dev/kvm` that your user can read and write (the `kvm` group). A
   host with none runs the VMs under QEMU's own emulation, slowly, with a
   warning; one that is there and cannot be opened is refused.
-- For builds from a disk image (a `FROM`, `--image`), UEFI firmware: on macOS
+- For builds from a disk image (`--image`), UEFI firmware: on macOS
   it comes with QEMU; on Linux it is OVMF on x86-64 and AAVMF on arm64, each a
   package below. A direct-boot build and the relay VM need none.
-- `warden` later than 0.7.0-dev.8: that one and any older one refuse the
-  driver, whose `describe` states its host, its guests and the programs above
-  in fields they do not know. `make build` builds one at the kit pin.
+- `warden` later than 0.7.0-dev.9: that one and any older one refuse the
+  driver, whose `describe` leaves out a capability they require. `make build` builds one at the kit pin.
 - A macOS or Linux host: on Windows the driver refuses builds and `doctor`
   ([The build link](#the-build-link)); use the hyperv driver there.
 
@@ -161,10 +160,13 @@ to start or failed; its own message is among the lines.
 
 ## Cloud Images
 
-The QEMU driver uses QCOW2 cloud images as the build environment. Supported
-FROM image names that auto-resolve to cloud images:
+A build runs a script, in the QCOW2 image that `--image` names or, with none, on
+a small Linux that the driver embeds (a direct boot), which is faster but has
+only what the script brings. A build never names an image by a catalog name:
+`warden image prepare --driver qemu <name>` takes one, downloads the image and
+prints the file to give as `--image`:
 
-| FROM value | Image |
+| Name | Image |
 |---|---|
 | `alpine` | Alpine latest |
 | `alpine:3.21` | Alpine 3.21 |
@@ -173,33 +175,36 @@ FROM image names that auto-resolve to cloud images:
 | `debian` | Debian stable |
 | `debian:bookworm` | Debian Bookworm |
 
-Images are cached in `~/.cache/warden/images/` after first download.
+Images are cached in `~/.cache/warden/images/` after first download, and `warden
+image list --driver qemu` lists them.
 
-A `FROM` whose argument starts with `.` or `/` is a host path, not an image
-name: `/work/base.qcow2`, `./base.qcow2`, `../base.qcow2` and `.base.qcow2`
-alike, a relative one taken against the directory `warden` runs in. It means
-exactly what `--image` with that path means, and is judged and refused the
-same way, naming `(FROM)` where `--image`'s refusal names `(--image)`
-([The build link](#the-build-link)). A file in the current directory is
-`./<file>`: a bare name (`FROM base.qcow2`) is never a path, and one that
-names no catalog image boots as if there were no `FROM`. `--image` beside a
-host-path `FROM` is refused, since both would name the build's image;
-`--image` beside a catalog `FROM` wins.
+`--image`, `WARDEN_IMAGE` and `image` in `warden.toml` beside the script take any
+qcow2 file; a relative path is taken against the directory `warden` runs in. The
+file is judged before the build starts ([The build link](#the-build-link)).
+
+A Dockerfile builds only in a container (`--guest container:linux`), so its
+`FROM` names no image here. A project that built one in this driver, with `FROM`
+a name above or a host path, prepares the image and puts its steps in a script.
 
 ## Examples
 
-Build with an explicit image path:
+Run a script with no image, as a direct boot:
 ```sh
-warden build --driver qemu --image ~/.cache/warden/images/alpine.qcow2 .
+warden build --driver qemu --script build.sh
 ```
 
-Build using a Dockerfile with FROM auto-resolution:
+Run it in Ubuntu:
 ```sh
-warden build --driver qemu examples/Dockerfile.apk
+warden image prepare --driver qemu ubuntu:24.04      # prints the file
+warden build --driver qemu --script build.sh --image <that file>
 ```
 
-The Dockerfile's `FROM alpine:3.21` line resolves to the cached Alpine QCOW2
-image automatically.
+Name them once, in `warden.toml`, for `warden build --driver qemu`:
+```toml
+[build.driver.qemu]
+script = "build.sh"
+image = "/home/ana/.cache/warden/images/ubuntu_24_04.qcow2"
+```
 
 ## Windows guests
 
@@ -242,14 +247,14 @@ the build's paths is made by the host or the operator, outlives the build or
 holds an endpoint of the host. So no configuration has a part, there is no
 per-build check, and `warden doctor` checks no part and needs no privilege.
 
-- **Direct boot, a cached catalog image and a Windows prepared layer.** The
+- **Direct boot and a Windows prepared layer.** The
   build VM's one NIC is one end of a socket pair the driver makes for the
   build. The pair has no name; both ends are close-on-exec, the build's relay
   QEMU inherits one and the build QEMU the other, each by descriptor, and the
   driver closes each once its QEMU has started. No other process can connect
   to the link or inherit either end, and nothing of it is left after the
   build.
-- **`--image <file>` and a host-path `FROM`.** The same link, once the driver
+- **An image file (`--image`), a cached one included.** The same link, once the driver
   has judged the image's backing chain, element by element and before
   anything opens it: each element a plain local file (no `nbd:`, `http:`,
   `json:` or other protocol, no device), in qcow2 or raw format as the
@@ -258,9 +263,9 @@ per-build check, and `warden doctor` checks no part and needs no privilege.
   build's work directory (`warden-qemu-<id>-*`, symbolic links resolved);
   the image itself qcow2. It is then only read, as a cached image is: it
   reaches no endpoint and holds nothing of another build. Its content is the
-  operator's, or for a `FROM` the Containerfile author's, who can choose any
-  file the user can read as a raw element of its chain: an accepted risk, as
-  with `--image`.
+  choice of whoever names it, on the command line, in the environment or in the
+  `warden.toml` in use, which can be the repository's own. They can choose any
+  file the user can read as a raw element of its chain: an accepted risk.
 
 What the guarantee names, for this driver (DRV-83):
 
@@ -280,7 +285,7 @@ Refused before anything is created, with exit 1 and a fixable error:
 - `WARDEN_QEMU_BUILD_VNC` or `WARDEN_QEMU_BUILD_MONITOR` set: `WARDEN_QEMU_BUILD_VNC
   is set: a VNC display reaches into the build VM from the host, which the
   build link does not allow`, `fix: unset WARDEN_QEMU_BUILD_VNC`.
-- An image whose chain the judge refuses, `build image <path> (--image):
+- An image whose chain the judge refuses, `build image <path>:
   <cause>`, where the cause is `"<name>", the backing file of <element>, is
   not a plain file on this host`, `<element> is in vmdk format, and only
   qcow2 and raw are accepted`, `<element> has no format that <parent> names
@@ -288,14 +293,10 @@ Refused before anything is created, with exit 1 and a fixable error:
   (<path>)` or `<element> is in a qemu build's work directory (<dir>)`, with
   `fix: pass a single local file, which qemu-img convert -O qcow2 <path> <new
   file> makes` (outside any work directory, for the last); a missing file,
-  `build image <path> (--image): no such file`, `fix: correct the path (a
+  `build image <path>: no such file`, `fix: correct the path (a
   relative path is taken against the directory warden runs in)`; a file that
-  is not qcow2, `build image <path> (--image): not a qcow2 image`, `fix:
-  qemu-img convert -O qcow2 <path> <new file>`. A host-path `FROM` reads the
-  same with `(FROM)`.
-- `--image` with a host-path `FROM`: `--image <a> and the Containerfile's
-  FROM <b> both name the build's image`, `fix: drop --image, or the host path
-  from the FROM line`.
+  is not qcow2, `build image <path>: not a qcow2 image`, `fix:
+  qemu-img convert -O qcow2 <path> <new file>`.
 - A Windows host, in `run`, its probe and `doctor`: `the qemu driver runs
   builds on macOS and Linux only: on Windows it cannot give the build VM its
   link to the relay as an inherited socket`, `fix: use the hyperv driver on
@@ -327,9 +328,9 @@ has none of. Each attempt is in the ledger.
   loopback, whatever its port.
 
 Validated natively on macOS with `make build-link` in this repository, after
-`make build`, without root: DRV-83's cases in four
-configurations (`direct`, `cached` from `alpine:3.21`, `image` with
-`--image`, and `from-path` with a host-path `FROM`), what the relay carries
+`make build`, without root: DRV-83's cases in three
+configurations (`direct`, and, both with `--image`, `cached`, the file that
+`image prepare alpine:3.21` cached, and `image`, one over a copy of it), what the relay carries
 with `upstream_allow = ["10.0.2.2"]` (`upstream-allow`), and each refusal of
 the build link above. A host's address that is not private has a line that
 says it is carried and recorded.
@@ -360,12 +361,10 @@ are the driver's commands; the driver lists no `setup` and no `clean`.
 run (warden-driver-qemu, one process per build):
     request := the start message, start.vm, and image_refresh_after and
         image_min_grace from the driver's settings
-    Preflight, in the probe too, each a refusal before anything is created
-        (warden's probe carries no FROM, so a FROM is judged in run alone):
+    Preflight, in the probe too, each a refusal before anything is created:
         on Windows -> refuse
         WARDEN_QEMU_BUILD_VNC or WARDEN_QEMU_BUILD_MONITOR set -> refuse
-        --image and a host-path FROM (its argument starts with . or /) -> refuse
-        the image is --image, else a host-path FROM:
+        an image (start.image):
             missing, or not qcow2 -> refuse
             for each element of its backing chain, top first, opening only that file:
                 refuse a protocol or a non-file, a format but qcow2 or raw (or none
@@ -375,7 +374,7 @@ run (warden-driver-qemu, one process per build):
                     appended to the element's path up to its last /, uncleaned,
                     as QEMU does, so a .. after a linked directory resolves as
                     the kernel resolves it
-        else a FROM that is not a host path is resolved as a catalog name
+        none -> a direct boot, or for a Windows guest its prepared layer
         no guest files embedded -> refuse
         qemu-system-<host arch> and qemu-img on PATH, /dev/kvm usable when there
         is one, a build link no host interface holds, the relay's resolvers
@@ -387,7 +386,7 @@ run (warden-driver-qemu, one process per build):
         direct boot: the initramfs's stamp is not this kit's channel -> refuse;
             kernel, initramfs -> <work dir>/build-vm-vmlinuz,
             build-vm-initramfs.cpio.gz, hashed for the claim on every build
-        a cloud image or --image: an overlay, a CIDATA seed with the Linux
+        an image: an overlay, a CIDATA seed with the Linux
             warden-io and the host's UEFI firmware (none found -> refuse)
         a Windows layer: an overlay and a seed with the Windows warden-io (a due
             refresh starts the detached image-prepare below)

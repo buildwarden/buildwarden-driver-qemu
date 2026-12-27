@@ -60,8 +60,8 @@ var linkRE = regexp.MustCompile(`(?m)^build link (\S+) \(`)
 // that need it fail as not run.
 func (p *prog) prepare() *setup {
 	s := &setup{whyNot: map[string]string{}, hashes: map[string]string{}}
-	s.configurations = []config{{name: "direct"}, {name: "cached", from: catalogImage,
-		blocks: 2}, {name: "image", blocks: 2}, {name: "from-path", blocks: 2}}
+	s.configurations = []config{{name: "direct"}, {name: "cached", blocks: 2},
+		{name: "image", blocks: 2}}
 	all := func(why string) {
 		s.whyNoAllow = why
 		for _, c := range s.configurations {
@@ -127,7 +127,7 @@ func firstLine(s string) string {
 
 // prepareImages prepares the catalog image, finds it in the image cache,
 // and makes the image file, a qcow2 over a copy of it (a chain of two),
-// which the image and from-path configurations name.
+// which the image configuration names; the cached one names the cached image.
 func (p *prog) prepareImages(s *setup) {
 	code, _ := p.cmd("image-prepare", p.warden, "image", "prepare", "--driver", "qemu",
 		catalogImage)
@@ -136,10 +136,15 @@ func (p *prog) prepareImages(s *setup) {
 	if code != 0 || s.cached == "" {
 		why := fmt.Sprintf("no cached %s image (image prepare exit %d): see its evidence",
 			catalogImage, code)
-		for _, c := range []string{"cached", "image", "from-path"} {
+		for _, c := range []string{"cached", "image"} {
 			s.whyNot[c] = why
 		}
 		return
+	}
+	for i, c := range s.configurations {
+		if c.name == "cached" {
+			s.configurations[i].image = s.cached
+		}
 	}
 	s.hashes[s.cached] = hashFile(s.cached)
 	p.note("cached image %s, sha256 %s", s.cached, s.hashes[s.cached])
@@ -157,7 +162,7 @@ func (p *prog) prepareImages(s *setup) {
 	}
 	if err != nil {
 		why := "the image file over a copy of the cached image: " + err.Error()
-		s.whyNot["image"], s.whyNot["from-path"] = why, why
+		s.whyNot["image"] = why
 		return
 	}
 	for _, f := range []string{s.base, s.image} {
@@ -165,11 +170,8 @@ func (p *prog) prepareImages(s *setup) {
 		p.note("image file %s, sha256 %s", f, s.hashes[f])
 	}
 	for i, c := range s.configurations {
-		switch c.name {
-		case "image":
+		if c.name == "image" {
 			s.configurations[i].image = s.image
-		case "from-path":
-			s.configurations[i].from = s.image
 		}
 	}
 }
@@ -420,7 +422,7 @@ func (p *prog) imagesUnchanged(s *setup, cfg config) {
 		files = []string{s.cached}
 		code, out := p.cmd("image-verify", p.warden, "image", "verify", "--driver", "qemu")
 		bad = append(bad, judgeVerify(code, out, s.cached)...)
-	case "image", "from-path":
+	case "image":
 		files = []string{s.image, s.base}
 	default:
 		return

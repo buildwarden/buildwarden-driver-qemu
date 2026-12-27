@@ -63,7 +63,7 @@ func TestDescribe(t *testing.T) {
 			"external %v", got.Host, got.Guests, got.External, wantGuests, wantExternal)
 	}
 	wantCaps := map[string]any{"shell": false, "keep": "stopped",
-		"exited": false, "containerfile": "translate", "image_os": []any{"linux", "windows"},
+		"exited": false, "image_os": []any{"linux", "windows"},
 		"default_image_os": "linux", "relay_shapes": []any{"linux-vm/v1"}}
 	if !reflect.DeepEqual(got.Capabilities, wantCaps) {
 		t.Errorf("capabilities %v, want %v", got.Capabilities, wantCaps)
@@ -98,7 +98,8 @@ func TestRequestOf(t *testing.T) {
 		t.Fatal(err)
 	}
 	link, _ := buildlink.Parse("100.126.255.252/30")
-	want := &driver.BuildRequest{Image: "/i/base.qcow2", BaseImage: "alpine:3.21",
+	// base_image is a container guest's: the driver takes no image from it.
+	want := &driver.BuildRequest{Image: "/i/base.qcow2",
 		GuestOS: "windows", BuildScript: "/s/build.sh", TempDir: "/t", KeepVMs: true,
 		CPUs: 6, MemoryMB: 8192, BuildLink: link,
 		DNS:               []netip.Addr{netip.MustParseAddr("9.9.9.9")},

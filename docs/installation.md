@@ -54,7 +54,7 @@ directory on `PATH`:
 ```sh
 chmod +x warden-driver-qemu-$host
 mv warden-driver-qemu-$host "$(dirname "$(command -v warden)")/warden-driver-qemu"
-warden driver list               # qemu, and where it was found
+warden driver list               # qemu: this file, not "linked", warden's old copy
 warden doctor --driver qemu
 ```
 
@@ -108,6 +108,7 @@ A driver from before it ran a relay release left `relay-vm-vmlinuz`,
 `relay-vm-initramfs.cpio.gz` and `warden-relay-linux-*` in `dist/`: nothing
 reads them, and they can be removed.
 
-A `warden` that finds no `warden-driver-qemu` runs the copy of the driver
-linked into it, which is frozen and gets no changes. Put this repository's
-driver beside `warden`, or on `PATH`, to run it instead.
+`warden` also has an old copy of the qemu driver compiled into it, which is
+frozen and gets no changes. It runs that copy only when it finds no
+`warden-driver-qemu`, and the copy boots VMs on arm64 hosts only. Put this
+repository's driver beside `warden`, or on `PATH`, to run it instead.

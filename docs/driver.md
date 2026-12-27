@@ -10,7 +10,7 @@ network path passes through the relay.
 
 The driver is the program `warden-driver-qemu`, which `warden` runs through
 the driver contract. `warden` finds it on `PATH`, else beside itself, and
-then runs it in place of the copy linked into `warden`, which is frozen;
+then runs it in place of the old copy compiled into `warden`, which is frozen;
 `warden driver list` shows which runs
 ([Where a driver comes from](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/drivers.md#where-a-driver-comes-from)).
 [Installation](installation.md) takes it from a release, or builds it with

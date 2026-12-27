@@ -1,11 +1,13 @@
 name: release
 
-# A release of the driver (docs/releasing.md): a maintainer's tag builds the
+# A release of the driver (docs/releasing.md): a pushed tag builds the
 # driver's file for each host, on Linux on amd64 and on arm64, runs the static
 # checks on those exact files, makes each one's registry entry, checks that the
 # source of every program embedded can still be had, and publishes the files.
 # vX.Y.Z-dev.N and vX.Y.Z-rc.N, on program/componentization, are pre-releases;
 # vX.Y.Z, on main, is a release; any other tag fails before anything is built.
+# Anyone with write access can push a pre-release's tag, and so publish one; the
+# repository's tag rules reserve vX.Y.Z.
 #
 # On a pull request labelled `release` it is a dry run: everything but the
 # tag's check and the publish job, of the pull request's head and not of its

@@ -184,6 +184,8 @@ downloads it, and says so; later ones use that copy:
 ```
 
 - What the host lacks, UEFI firmware included, is refused before the download.
+- The download is over `https` alone. The distribution's server may redirect it
+  to a mirror; a redirect to any other kind of address stops the build.
 - `--no-auto-prepare`, or `[vm] auto_prepare = false`, makes a build stop when its
   image is not prepared. `--auto-update`, or `[vm] auto_update = true`, makes each
   build look for a newer image first
@@ -207,7 +209,8 @@ An image that is replaced while a build is starting, by an update or by another
 
 The driver compares the files once before the build VM starts and once shortly
 after. A replacement after that does not reach the build, whose QEMU has the
-old file open.
+old file open. For an image file of yours that has a backing file, only the file
+you named is compared: do not replace what is behind it while a build starts.
 
 A file is any qcow2 file; a relative path is taken against the directory
 `warden` runs in, and a file that has one of the names above is given as
@@ -422,8 +425,9 @@ run (warden-driver-qemu, one process per build):
         direct boot: the initramfs's stamp is not this kit's channel -> refuse;
             kernel, initramfs -> <work dir>/build-vm-vmlinuz,
             build-vm-initramfs.cpio.gz, hashed for the claim on every build
-        boots := the identity of each file of the image's chain, taken before it is
-            hashed for the claim
+        boots := the identity of the image file, not of a backing file it has, or
+            of each file of a prepared Windows layer's chain, taken before they
+            are hashed for the claim
         an image: an overlay, a CIDATA seed with the Linux
             warden-io and the host's UEFI firmware
         a Windows layer: an overlay and a seed with the Windows warden-io (a due
@@ -460,7 +464,8 @@ image-prepare, for a name of capabilities.images:
     cached and sound, and no update asked -> that path, with no request made
     take the image's lock, or say so and wait for who holds it; look again
     update asked: the server's Last-Modified is no later than the file's -> that path
-    download to <path>.partial, record its digest, rename it over <path>
+    download to <path>.partial, following redirects to https alone, as the look for
+        Last-Modified does, record its digest, rename it over <path>
 
 refresh, from run, when the prepared Windows layer is due and its lock is free:
     write <cache>/images/prepare-windows-<arch>.request.json

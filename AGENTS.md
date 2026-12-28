@@ -48,7 +48,7 @@ driver, linked into `warden`, until its removal; changes are made here.
 
 `make test` runs the unit tests: the commands, reap over a fake process
 table and over live processes (macOS and Linux), the background refresh, the
-relay's keys, size, console and end, the
+relay's keys, size, console and end,
 an image to come in the probe and one replaced as a build starts, the
 build link (the socket pair's ends, the QEMU command lines, the knobs' and the
 image chain's refusals), `tools/build-vm`'s scripts as text and as far as their

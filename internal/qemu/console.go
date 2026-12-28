@@ -36,15 +36,19 @@ type console struct {
 	tail []byte
 	// failed is set once an output could not be written, which is said once.
 	failed bool
+	// first is closed at the first output.
+	first     chan struct{}
+	firstOnce sync.Once
 }
 
 func newConsole(secret string, outs ...io.Writer) *console {
-	return &console{secret: []byte(secret), outs: outs}
+	return &console{secret: []byte(secret), outs: outs, first: make(chan struct{})}
 }
 
 // Write never fails: an error here would close the QEMU's standard output and
 // end the VM over a full disk.
 func (c *console) Write(p []byte) (int, error) {
+	c.firstOnce.Do(func() { close(c.first) })
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	b := append(c.held, p...)

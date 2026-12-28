@@ -26,7 +26,10 @@ sudo usermod -aG kvm $USER       # then log in again
 
 ## From a release
 
-It needs `warden` later than v0.7.0-dev.9, and no Go. Take your host's file from
+It needs `warden` later than v0.7.0-dev.9, and no Go. For a build to take an
+image by name (`--image ubuntu:24.04`), it needs `warden` later than
+v0.7.0-dev.10: with an older one a build takes a file only, and a name ends in
+`no such file` ([Cloud Images](driver.md#cloud-images)). Take your host's file from
 the [releases](https://github.com/buildwarden/buildwarden-driver-qemu/releases),
 and its registry entry, which has the file's digest:
 

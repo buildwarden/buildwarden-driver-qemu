@@ -154,6 +154,10 @@ type buildVMConfig struct {
 	BaseChain  []string // Windows: generalized base then prepared layer
 	BaseVarsFD string
 	SeedDir    string
+
+	// Boots are the read-only disks among them, identified before they are
+	// recorded (imageswap.go).
+	Boots []bootFile
 }
 
 func (d *Driver) startBuildVM(cfg *buildVMConfig, workDir string,

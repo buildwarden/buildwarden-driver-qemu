@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/buildwarden/buildwarden/driver"
@@ -77,18 +78,31 @@ func Statement(goos, goarch string) (*drivercmd.Statement, error) {
 func Command() *drivercmd.Driver {
 	ds := describeOn(runtime.GOARCH)
 	ds.Capabilities = drivercmd.Capabilities{Keep: "stopped", ImageOS: systems,
-		DefaultImageOS: systems[0], RelayShapes: []string{relayEntry}}
+		DefaultImageOS: systems[0], Images: images(),
+		RelayShapes: []string{relayEntry}}
 	ds.Settings = Settings
 	return &drivercmd.Driver{
-		Describe:  ds,
-		Preflight: preflightCommand,
-		Run:       runCommand,
-		Reap:      reap,
-		Doctor:    doctorCommand,
-		Prepare:   prepareCommand,
-		List:      list,
-		Verify:    verify,
+		Describe:     ds,
+		Preflight:    preflightCommand,
+		Run:          runCommand,
+		Reap:         reap,
+		Doctor:       doctorCommand,
+		Prepare:      prepareCommand,
+		PrepareProbe: prepareProbe,
+		List:         list,
+		Verify:       verify,
 	}
+}
+
+// images are the images a build may name: the cloud images, for Linux guests.
+// None is a default: a build that names no image boots directly on Linux, and
+// from the prepared layer on Windows, whose install needs the user's own ISO.
+func images() []drivercmd.Image {
+	var out []drivercmd.Image
+	for _, n := range linuxguest.ImageNames() {
+		out = append(out, drivercmd.Image{Name: n, OS: "linux"})
+	}
+	return out
 }
 
 // preflightCommand is the probe of run (Driver.Preflight).
@@ -101,6 +115,7 @@ func preflightCommand(_ context.Context, start *driver.Start) error {
 	if d.relay, err = relaySettings(start.Settings); err != nil {
 		return err
 	}
+	d.imagePending = start.ImagePending
 	return d.Preflight(req)
 }
 
@@ -216,12 +231,26 @@ func doctorCommand(_ context.Context, req *drivercmd.DoctorRequest) (bool, error
 	return blocked, nil
 }
 
+// prepareProbe is the probe of image-prepare for a build, whose image is one of
+// images.
+func prepareProbe(_ context.Context, req *drivercmd.PrepareRequest) (string, error) {
+	return linuxguest.PreparedImage(req.Source, stderrOf(req.Streams))
+}
+
 // prepareCommand is image-prepare: a Linux cloud image builds boot from, or
-// the Windows base and its prepared layer (prepareWindows).
+// the Windows base and its prepared layer (prepareWindows). An image a build may
+// name is prepared one way, whoever asks for it.
 func prepareCommand(_ context.Context, req *drivercmd.PrepareRequest) (string, error) {
 	switch req.OS {
 	case "linux":
-		return linuxguest.PrepareImage(req.Source)
+		source := req.Source
+		if source == "" {
+			source = linuxguest.DefaultImage
+		}
+		if slices.Contains(linuxguest.ImageNames(), source) {
+			return linuxguest.PrepareNamed(source, req.Update, stderrOf(req.Streams))
+		}
+		return linuxguest.PrepareImage(source)
 	case "windows":
 		return prepareWindows(stderrOf(req.Streams), req.Source,
 			windowsPrepareOptionsOf(req.Settings))

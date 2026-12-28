@@ -52,7 +52,7 @@ func (h swapHost) Wait(ctx context.Context) string {
 // recorded, stops the build: before its VM boots, or once the VM's QEMU has
 // opened the file that is there now.
 func TestReplacedImageStopsTheBuild(t *testing.T) {
-	run := func(t *testing.T, beforeBoot, afterBoot func(path string)) (error, []string) {
+	run := func(t *testing.T, beforeBoot, afterBoot func(path string)) ([]string, error) {
 		path := preparedImage(t)
 		boots, err := identify(path)
 		if err != nil {
@@ -72,19 +72,19 @@ func TestReplacedImageStopsTheBuild(t *testing.T) {
 		}
 		err = d.runVMs(context.Background(), swapHost{}, &driver.BuildRequest{},
 			relayBoot{}, &buildVMConfig{Boots: boots})
-		return err, log
+		return log, err
 	}
 	nothing := func(string) {}
 	replace := func(path string) { swap(t, path) }
 
-	err, log := run(t, replace, nothing)
+	log, err := run(t, replace, nothing)
 	if msg(err) != swapped || fix(err) != "run the build again" {
 		t.Errorf("replaced before the boot: %q (%s)", msg(err), fix(err))
 	}
 	if got := strings.Join(log, ","); got != "stop relay" {
 		t.Errorf("replaced before the boot: %s", got)
 	}
-	err, log = run(t, nothing, replace)
+	log, err = run(t, nothing, replace)
 	if msg(err) != swapped || fix(err) != "run the build again" {
 		t.Errorf("replaced at the boot: %q (%s)", msg(err), fix(err))
 	}

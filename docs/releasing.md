@@ -24,6 +24,7 @@ that tag. A build without `VERSION` is version `dev`.
 | `warden-driver-qemu-<os>-<arch>` | The driver itself, for `darwin-arm64`, `linux-amd64` and `linux-arm64` |
 | `registry-entry-qemu-<os>-<arch>.json` | Its entry for a driver registry: what its `describe` states, its address in the release and its SHA-256 digest |
 | `third-party-licenses.txt` | The offer of the source below, then the licence texts of everything in the drivers |
+| `warden-driver-qemu-sources.tar` | The source of the GPL programs in the drivers, below |
 
 Each Linux file is built on a machine of its platform, which runs the driver
 contract's static checks on it and makes its entry by running its `describe`.
@@ -50,24 +51,22 @@ by a new version.
    git push origin v1.0.0-dev.1
    ```
 
-3. Keep a copy of the source, below.
-
-## Keep the source
+## The source
 
 The driver holds Alpine's Linux kernel and BusyBox, which are under the GPL.
 Every release links their source and offers it for three years, and the offer
-must hold when a link no longer does. Whoever pushes the tag keeps, for those
-three years, the copy this makes, with the release's tag checked out:
+must hold when a link no longer does: so the release has the source itself, as
+`warden-driver-qemu-sources.tar`, and nobody keeps another copy.
 
-```sh
-tools/build-vm/fetch-sources.sh ~/warden-driver-qemu-sources-v1.0.0-dev.1
-```
+The workflow makes that file with
+[`tools/build-vm/fetch-sources.sh`](../tools/build-vm/fetch-sources.sh), which
+downloads what [`tools/build-vm/sources`](../tools/build-vm/sources) pins,
+Alpine's recipes and the upstream files, and checks each. A file that cannot be
+had stops the release, so that none is published with a link that is already
+dead.
 
-It downloads what [`tools/build-vm/sources`](../tools/build-vm/sources) pins,
-Alpine's recipes and the upstream files, and checks each; it needs `curl`,
-`git`, and `tar` with `xz` and `bzip2`. The release runs it too, so that none is
-published with a link that is already dead. A request comes as an issue here;
-answer it with that copy.
+A request comes as an issue here: answer it with that file of the release. For
+those three years, do not delete a release.
 
 ## A dry run
 
@@ -80,7 +79,7 @@ days, as the run's artifact `release`:
 ```sh
 run=$(gh run list -w release.yml -c "$(git rev-parse HEAD)" -L 1 --json databaseId -q '.[0].databaseId')
 gh run download "$run" -n release -D release
-chmod +x release/warden-driver-qemu-*
+chmod +x release/warden-driver-qemu-*-*
 ```
 
 ## A failed run

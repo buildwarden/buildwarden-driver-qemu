@@ -2,8 +2,9 @@ name: release
 
 # A release of the driver (docs/releasing.md): a pushed tag builds the
 # driver's file for each host, on Linux on amd64 and on arm64, runs the static
-# checks on those exact files, makes each one's registry entry, checks that the
-# source of every program embedded can still be had, and publishes the files.
+# checks on those exact files, makes each one's registry entry, fetches the
+# source of every GPL program embedded, and publishes the files, that source
+# among them.
 # vX.Y.Z-dev.N and vX.Y.Z-rc.N, on program/componentization, are pre-releases;
 # vX.Y.Z, on main, is a release; any other tag fails before anything is built.
 # Anyone with write access can push a pre-release's tag, and so publish one; the
@@ -168,14 +169,21 @@ jobs:
           for host in darwin-arm64 linux-amd64 linux-arm64; do
             go tool driver-release check "release/registry-entry-qemu-$host.json" "release/warden-driver-qemu-$host"
           done
-      # Stops when a file of the source the release links cannot be had, or is
-      # another.
-      - run: tools/build-vm/fetch-sources.sh "$RUNNER_TEMP/sources"
+      # Stops when a file of the source the release links and attaches cannot be
+      # had, or is another. The directory's name is the archive's top folder,
+      # below.
+      - run: tools/build-vm/fetch-sources.sh "$RUNNER_TEMP/warden-driver-qemu-sources"
       - run: |
           go tool driver-release licenses -o release/third-party-licenses.txt \
-            -first tools/build-vm/source-offer.txt -add "$RUNNER_TEMP/sources/licenses" \
+            -first tools/build-vm/source-offer.txt -add "$RUNNER_TEMP/warden-driver-qemu-sources/licenses" \
             ./cmd/warden-driver-qemu github.com/buildwarden/buildwarden/cmd/warden-io
           grep '^==== ' release/third-party-licenses.txt
+      # The source itself, for as long as the release is there. Not compressed:
+      # nearly all of it is compressed files.
+      - run: |
+          tar -C "$RUNNER_TEMP" -cf release/warden-driver-qemu-sources.tar \
+            warden-driver-qemu-sources
+          tar -tf release/warden-driver-qemu-sources.tar
       # The release's notes, which the publish job takes as they are.
       - env:
           BASE: https://github.com/${{ github.repository }}
@@ -248,7 +256,7 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: notes
-      # The files are exactly a release's seven, and each driver is the one its
+      # The files are exactly a release's eight, and each driver is the one its
       # entry names, in this release, by the digest the checks left there.
       - run: |
           for host in darwin-arm64 linux-amd64 linux-arm64; do
@@ -263,7 +271,7 @@ jobs:
               exit 1
             fi
           done
-          echo third-party-licenses.txt >> ../expected
+          printf '%s\n' third-party-licenses.txt warden-driver-qemu-sources.tar >> ../expected
           if ! diff <(sort ../expected) <(find . -mindepth 1 -printf '%P\n' | sort); then
             echo "::error::the files are not exactly those of a release: see above"
             exit 1

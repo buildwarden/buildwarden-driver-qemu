@@ -169,8 +169,10 @@ last step of 11 is `macos-qemu`'s too. Linux guests only: Windows guests are not
       with no QEMU started and nothing downloaded. A file given by path
       builds, with no `image:` line.
     - `--auto-update` with a current image says that it is the newest and
-      builds; with a proxy setting that leads nowhere (`https_proxy`) it stops,
-      and the same build without `--auto-update` passes.
+      builds; with a proxy setting that leads nowhere (`https_proxy`) but leaves
+      GitHub reachable (`NO_PROXY=github.com,.githubusercontent.com`) it stops,
+      and the same build without `--auto-update` passes. Every build reads the
+      relay's `relay-release.json` from GitHub, a prepared image or not.
     - Two first builds of one image at once: one download, and both pass.
     - A build of an image not prepared, with `qemu-img` or the firmware out of
       reach, is refused before any download.

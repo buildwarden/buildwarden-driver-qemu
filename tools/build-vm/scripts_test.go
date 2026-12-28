@@ -250,10 +250,14 @@ func TestSourcesAreOfThePinsAndOffered(t *testing.T) {
 		t.Errorf("source-offer.txt has %d links, want %d of the source and 2 more", n, links)
 	}
 	// The offer sends the reader to the archive by the name release.yml gives it.
+	// The publish job's exact list has that name too, and no dry run reaches it:
+	// a name changed in one place alone would stop only a pushed tag's run.
 	const archive = "warden-driver-qemu-sources.tar"
+	release := read(t, "../../.github/workflows/release.yml")
 	if !strings.Contains(offer, " the release itself, "+archive+".\n") ||
-		!strings.Contains(read(t, "../../.github/workflows/release.yml"), "-cf release/"+archive+" ") {
-		t.Errorf("source-offer.txt and release.yml do not both name the archive %s", archive)
+		!strings.Contains(release, "-cf release/"+archive+" ") ||
+		!strings.Contains(release, " "+archive+" >> ../expected\n") {
+		t.Errorf("source-offer.txt, and release.yml's tar step and list of a release's files, do not all name the archive %s", archive)
 	}
 	alpine := regexp.MustCompile(`ALPINE_VERSION="([^"]+)"`).FindStringSubmatch(script)
 	if alpine == nil || !strings.Contains(offer, "both from Alpine "+alpine[1]+",") {

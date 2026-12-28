@@ -26,11 +26,13 @@ then runs it in place of the old copy compiled into `warden`, which is frozen;
 - On Linux, `/dev/kvm` that your user can read and write (the `kvm` group). A
   host with none runs the VMs under QEMU's own emulation, slowly, with a
   warning; one that is there and cannot be opened is refused.
+- `curl`, to download an image given by name.
 - For builds from a disk image (`--image`), UEFI firmware: on macOS
   it comes with QEMU; on Linux it is OVMF on x86-64 and AAVMF on arm64, each a
   package below. A direct-boot build and the relay VM need none.
 - `warden` later than 0.7.0-dev.9: that one and any older one refuse the
-  driver, whose `describe` leaves out a capability they require. `make build` builds one at the kit pin.
+  driver, whose `describe` leaves out a capability they require. For an image
+  by name, `warden` later than 0.7.0-dev.10. `make build` builds one at the kit pin.
 - A macOS or Linux host: on Windows the driver refuses builds and `doctor`
   ([The build link](#the-build-link)); use the hyperv driver there.
 
@@ -161,27 +163,59 @@ to start or failed; its own message is among the lines.
 
 ## Cloud Images
 
-A build runs a script, in the QCOW2 image that `--image` names or, with none, on
-a small Linux that the driver embeds (a direct boot), which is faster but has
-only what the script brings. A build never names an image by a catalog name:
-`warden image prepare --driver qemu <name>` takes one, downloads the image and
-prints the file to give as `--image`:
+A build runs a script, in the image that `--image` names or, with none, on a small
+Linux that the driver embeds (a direct boot), which is faster but has only what
+the script brings. `--image`, `WARDEN_IMAGE` and `image` in `warden.toml` take one
+of these names, exactly as written, or a file:
 
 | Name | Image |
 |---|---|
-| `alpine` | Alpine latest |
 | `alpine:3.21` | Alpine 3.21 |
-| `ubuntu` | Ubuntu latest LTS |
-| `ubuntu:24.04` | Ubuntu 24.04 |
-| `debian` | Debian stable |
 | `debian:bookworm` | Debian Bookworm |
+| `ubuntu:22.04` | Ubuntu 22.04 |
+| `ubuntu:24.04` | Ubuntu 24.04 |
 
-Images are cached in `~/.cache/warden/images/` after first download, and `warden
-image list --driver qemu` lists them.
+They are for Linux guests, on both architectures. The first build that names one
+downloads it, and says so; later ones use that copy:
 
-`--image`, `WARDEN_IMAGE` and `image` in `warden.toml` beside the script take any
-qcow2 file; a relative path is taken against the directory `warden` runs in. The
-file is judged before the build starts ([The build link](#the-build-link)).
+```
+[warden] image: ubuntu:24.04 is not prepared on this machine; preparing it now (--no-auto-prepare turns this off)
+[warden] image: ubuntu:24.04, already prepared: /home/ana/.cache/warden/images/ubuntu_24_04.qcow2
+```
+
+- What the host lacks, UEFI firmware included, is refused before the download.
+- The download is over `https` alone. The distribution's server may redirect it
+  to a mirror; a redirect to any other kind of address stops the build.
+- `--no-auto-prepare`, or `[vm] auto_prepare = false`, makes a build stop when its
+  image is not prepared. `--auto-update`, or `[vm] auto_update = true`, makes each
+  build look for a newer image first
+  ([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md)).
+- Names need a `warden` that has them ([Requirements](#requirements)). With an older one,
+  a name ends in `build image <path>: no such file`: name a file.
+
+`warden image prepare --driver qemu <name>` prepares an image without a build, and
+prints its file. It also takes `alpine`, `ubuntu` and `debian`, which mean the
+version this driver holds for each; a build refuses them as not specific enough.
+Images are cached in `~/.cache/warden/images/`, and `warden image list --driver
+qemu` lists them.
+
+An image that is replaced while a build is starting, by an update or by another
+`image prepare`, stops that build, so that a build boots the image it recorded:
+
+```
+[warden] ERROR: the image ubuntu:24.04 was replaced while this build was starting
+  To fix: run the build again
+```
+
+The driver compares the files once before the build VM starts and once shortly
+after. A replacement after that does not reach the build, whose QEMU has the
+old file open. For an image file of yours that has a backing file, only the file
+you named is compared: do not replace what is behind it while a build starts.
+
+A file is any qcow2 file; a relative path is taken against the directory
+`warden` runs in, and a file that has one of the names above is given as
+`./ubuntu:24.04`. The file is judged before the build starts, as a named image's is
+([The build link](#the-build-link)).
 
 A Dockerfile builds only in a container (`--guest container:linux`), so its
 `FROM` names no image here. A project that built one in this driver, with `FROM`
@@ -196,15 +230,14 @@ warden build --driver qemu --script build.sh
 
 Run it in Ubuntu:
 ```sh
-warden image prepare --driver qemu ubuntu:24.04      # prints the file
-warden build --driver qemu --script build.sh --image <that file>
+warden build --driver qemu --script build.sh --image ubuntu:24.04
 ```
 
 Name them once, in `warden.toml`, for `warden build --driver qemu`:
 ```toml
 [build.driver.qemu]
 script = "build.sh"
-image = "/home/ana/.cache/warden/images/ubuntu_24_04.qcow2"
+image = "ubuntu:24.04"
 ```
 
 ## Windows guests
@@ -307,8 +340,9 @@ Also refused before any VM boots:
 
 - `/dev/kvm is not usable by this user: <error>`, `fix: add your user to the
   kvm group (sudo usermod -aG kvm $USER) and log in again`.
-- For a disk image, `no UEFI firmware for <arch> found (looked for <paths>)`,
-  with the package to install.
+- For a disk image, one still to be prepared included, `no UEFI firmware for
+  <arch> found (looked for <paths>)`, with the package to install.
+- An image replaced since the build recorded it ([Cloud Images](#cloud-images)).
 
 **What a build reaches through its relay** is the relay's reach, not the
 build link's. The relay VM's upstream is QEMU's user network, on which
@@ -375,10 +409,14 @@ run (warden-driver-qemu, one process per build):
                     appended to the element's path up to its last /, uncleaned,
                     as QEMU does, so a .. after a linked directory resolves as
                     the kernel resolves it
+        an image to come (start.image_pending, in a probe alone): every check here
+            but those that read the image
         none -> a direct boot, or for a Windows guest its prepared layer
         no guest files embedded -> refuse
         qemu-system-<host arch> and qemu-img on PATH, /dev/kvm usable when there
         is one, a build link no host interface holds, the relay's resolvers
+        an image, one to come or a Windows guest: the host's UEFI firmware (none
+            found -> refuse)
         the relay's five keys, and its VM's size but what depends on the release;
             nothing is downloaded
     save state {run: pid, start time, executable; tmp_root}
@@ -387,8 +425,11 @@ run (warden-driver-qemu, one process per build):
         direct boot: the initramfs's stamp is not this kit's channel -> refuse;
             kernel, initramfs -> <work dir>/build-vm-vmlinuz,
             build-vm-initramfs.cpio.gz, hashed for the claim on every build
+        boots := the identity of the image file, not of a backing file it has, or
+            of each file of a prepared Windows layer's chain, taken before they
+            are hashed for the claim
         an image: an overlay, a CIDATA seed with the Linux
-            warden-io and the host's UEFI firmware (none found -> refuse)
+            warden-io and the host's UEFI firmware
         a Windows layer: an overlay and a seed with the Windows warden-io (a due
             refresh starts the detached image-prepare below)
     relay := the linux-vm/v1 entry of relay_source, copied into the work dir and
@@ -403,8 +444,11 @@ run (warden-driver-qemu, one process per build):
         its console, token replaced, -> <output>/relay.log
     close that end; claim it at its loopback-forwarded port; a relay QEMU that ends
         before the claim returns -> report it, with its console's last lines
+    a file of boots is no longer the one there -> refuse, "was replaced"
     start the build QEMU with the build's end; close that end; started; wait for
         stop or end of input
+        meanwhile, once: 1 s after the build VM's first output, or after 10 s with
+            none, compare boots again -> end the build, "was replaced"
     stop both QEMUs (SIGTERM, then kill after 5 s); remove the work dir unless kept
 
 reap <build id> (state file):
@@ -413,6 +457,15 @@ reap <build id> (state file):
     each qemu-system-* process whose command line names <tmp_root>/warden-qemu-<id>-
         -> SIGKILL, wait
     each <tmp_root>/warden-qemu-<id>-* -> remove
+
+image-prepare, for a name of capabilities.images:
+    a probe -> the cached path when its digest is the recorded one; else none, when
+        curl is there to fetch it
+    cached and sound, and no update asked -> that path, with no request made
+    take the image's lock, or say so and wait for who holds it; look again
+    update asked: the server's Last-Modified is no later than the file's -> that path
+    download to <path>.partial, following redirects to https alone, as the look for
+        Last-Modified does, record its digest, rename it over <path>
 
 refresh, from run, when the prepared Windows layer is due and its lock is free:
     write <cache>/images/prepare-windows-<arch>.request.json

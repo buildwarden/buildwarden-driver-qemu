@@ -62,6 +62,10 @@ type Driver struct {
 	// configFile is the run's config file, which a background refresh it
 	// starts reads.
 	configFile string
+	// imagePending is set for a probe of a build whose image is still to be
+	// prepared: it boots one, which the request does not name (DRV-91).
+	imagePending bool
+
 	// procs replaces the host's process table in tests.
 	procs *processes
 
@@ -83,8 +87,9 @@ func (d *Driver) status(msg string) {
 // it creates anything: a host it runs builds on, no debug knob that reaches
 // into the build VM, the build's image file on the host and its chain
 // (hostImage), its own guest files, the qemu binaries, KVM and the relay VM's
-// size (checkHost), a build link no host interface holds, and the relay's
-// resolvers, which replace req.DNS.
+// size (checkHost), the UEFI firmware for a build that boots an image, one
+// still to be prepared included, a build link no host interface holds, and the
+// relay's resolvers, which replace req.DNS.
 func (d *Driver) Preflight(req *driver.BuildRequest) error {
 	if err := hostRefusal(runtime.GOOS); err != nil {
 		return err
@@ -97,6 +102,12 @@ func (d *Driver) Preflight(req *driver.BuildRequest) error {
 	}
 	if err := d.checkHost(); err != nil {
 		return err
+	}
+	// The one other boot is a direct one.
+	if req.Image != "" || d.imagePending || isWindowsGuest(req) {
+		if _, err := efiFirmware(targetArch(req)); err != nil {
+			return err
+		}
 	}
 	if err := driver.CheckHostLink(req.Link()); err != nil {
 		return err
@@ -178,8 +189,10 @@ type relayBoot struct {
 
 // runVMs boots the relay VM and reports it, and only once warden has claimed
 // it (the relay has addressed the build link and is serving its DHCP lease)
-// boots the build VM, then waits for warden's stop. The two steps go through
-// d.relayStep and d.buildStep when set, so a test can pin the order.
+// boots the build VM, then waits for warden's stop. A build whose image was
+// replaced since it was recorded is not booted, or stopped (waitForStop). The
+// two steps go through d.relayStep and d.buildStep when set, so a test can pin
+// the order.
 func (d *Driver) runVMs(ctx context.Context, host driver.Host, req *driver.BuildRequest,
 	relay relayBoot, buildCfg *buildVMConfig) error {
 	relayStep := func() (stopper, error) {
@@ -201,6 +214,9 @@ func (d *Driver) runVMs(ctx context.Context, host driver.Host, req *driver.Build
 	}
 	defer relayProc.stop()
 
+	if err := replaced(buildCfg.Boots); err != nil {
+		return err
+	}
 	d.status("starting build...")
 	buildProc, err := buildStep()
 	if err != nil {
@@ -212,8 +228,7 @@ func (d *Driver) runVMs(ctx context.Context, host driver.Host, req *driver.Build
 		return err
 	}
 	d.status("running...")
-	host.Wait(ctx)
-	return nil
+	return waitForStop(ctx, host, buildProc, buildCfg.Boots)
 }
 
 // startAndClaimRelay boots the relay VM and reports it at its loopback-
@@ -294,13 +309,17 @@ func (d *Driver) resolveBuildVMConfig(
 		}
 	}
 
-	if _, err := os.Stat(image); err != nil {
-		return nil, driver.Fixable("", "build image: %v", err)
+	image, _ = filepath.Abs(image)
+	boots := cfg.BaseChain
+	if len(boots) == 0 {
+		boots = []string{image}
+	}
+	if cfg.Boots, err = identify(boots...); err != nil {
+		return nil, err
 	}
 	if cfg.Firmware, err = efiFirmware(cfg.Arch); err != nil {
 		return nil, err
 	}
-	image, _ = filepath.Abs(image)
 	cfg.BaseImage = image
 
 	overlay := filepath.Join(workDir, "build-overlay.qcow2")

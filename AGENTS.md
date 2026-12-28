@@ -48,7 +48,8 @@ driver, linked into `warden`, until its removal; changes are made here.
 
 `make test` runs the unit tests: the commands, reap over a fake process
 table and over live processes (macOS and Linux), the background refresh, the
-relay's keys, size, console and end, the
+relay's keys, size, console and end,
+an image to come in the probe and one replaced as a build starts, the
 build link (the socket pair's ends, the QEMU command lines, the knobs' and the
 image chain's refusals), `tools/build-vm`'s scripts as text and as far as their
 refusals, the source pinned for what they embed, the built driver's `describe`
@@ -64,7 +65,8 @@ How `macos-qemu` (an arm64 Mac) and `linux-kvm` (Ubuntu 24.04 on x86-64, with
 KVM) validate, from this repository at the pushed head, with no other
 `warden-driver-qemu` on `PATH`, after `make test` and `make build`, with
 `dist/warden`. Both run every case but 5, which is
-`macos-qemu`'s, and 10 when the pull request has the label `release`. Linux guests only: Windows guests are not natively validated
+`macos-qemu`'s, and 10 when the pull request has the label `release`; the
+last step of 11 is `macos-qemu`'s too. Linux guests only: Windows guests are not natively validated
 (`qemu-windows-guests`).
 
 1. Host: `dist/warden doctor --driver qemu` ends with `ok`; `dist/warden
@@ -154,6 +156,28 @@ KVM) validate, from this repository at the pushed head, with no other
       there: `doctor` ends with `ok`; `warden image prepare --driver qemu
       alpine:3.21`, then a direct-boot build and one with `--image` on the file
       that prints pass, each with `--script`, and `warden inspect` on both.
+11. Images by name, `--image` or `image` in `warden.toml`, with an image cache made
+    for this case (`HOME`, or on Linux `XDG_CACHE_HOME`, set to a new
+    directory), so that the machine's is not cleared:
+    - One `warden.toml` with `image = "ubuntu:24.04"`: the first build downloads
+      and passes; the second says `already prepared`, downloads nothing and
+      passes; `warden inspect --verify-disks` passes on both.
+    - `alpine:3.21` with `--no-auto-prepare` is refused, and nothing is made; the
+      command of the fix is run as printed; the same build then passes.
+    - `debian:bookworm` and `ubuntu:22.04` each build once.
+    - `ubuntu`, a mistyped name, and a name with `--guest windows` are refused,
+      with no QEMU started and nothing downloaded. A file given by path
+      builds, with no `image:` line.
+    - `--auto-update` with a current image says that it is the newest and
+      builds; with a proxy setting that leads nowhere (`https_proxy`) but leaves
+      GitHub reachable (`NO_PROXY=github.com,.githubusercontent.com`) it stops,
+      and the same build without `--auto-update` passes. Every build reads the
+      relay's `relay-release.json` from GitHub, a prepared image or not.
+    - Two first builds of one image at once: one download, and both pass.
+    - A build of an image not prepared, with `qemu-img` or the firmware out of
+      reach, is refused before any download.
+    - On `macos-qemu`, with no `warden-driver-qemu` found: a name's refusal names
+      the old copy compiled into `warden`. That copy does not run on x86-64.
 
 `qemu-any`, an arm64 Linux host, waits for a machine.
 

@@ -64,7 +64,13 @@ func TestDescribe(t *testing.T) {
 	}
 	wantCaps := map[string]any{"shell": false, "keep": "stopped",
 		"exited": false, "image_os": []any{"linux", "windows"},
-		"default_image_os": "linux", "relay_shapes": []any{"linux-vm/v1"}}
+		"default_image_os": "linux", "relay_shapes": []any{"linux-vm/v1"},
+		// The names a build may give, and no default.
+		"images": []any{
+			map[string]any{"name": "alpine:3.21", "os": "linux"},
+			map[string]any{"name": "debian:bookworm", "os": "linux"},
+			map[string]any{"name": "ubuntu:22.04", "os": "linux"},
+			map[string]any{"name": "ubuntu:24.04", "os": "linux"}}}
 	if !reflect.DeepEqual(got.Capabilities, wantCaps) {
 		t.Errorf("capabilities %v, want %v", got.Capabilities, wantCaps)
 	}

@@ -41,8 +41,7 @@ The driver imports only the kit of buildwarden's module: `driver`,
 `driver/buildlink`, `driver/drivercmd`, `driver/linuxguest`,
 `driver/relaysource`, `driver/relayvm`, `driver/resolvers`,
 `driver/winguest`, `ledger` and `relaycfg` (a test in
-`cmd/warden-driver-qemu` checks). buildwarden keeps a frozen copy of the
-driver, linked into `warden`, until its removal; changes are made here.
+`cmd/warden-driver-qemu` checks).
 
 ## Tests
 
@@ -64,9 +63,8 @@ labelled `release` also gets a dry run of the release.
 How `macos-qemu` (an arm64 Mac) and `linux-kvm` (Ubuntu 24.04 on x86-64, with
 KVM) validate, from this repository at the pushed head, with no other
 `warden-driver-qemu` on `PATH`, after `make test` and `make build`, with
-`dist/warden`. Both run every case but 5, which is
-`macos-qemu`'s, and 10 when the pull request has the label `release`; the
-last step of 11 is `macos-qemu`'s too. Linux guests only: Windows guests are not natively validated
+`dist/warden`. Both run every case, 9 only when the pull request has the label
+`release`. Linux guests only: Windows guests are not natively validated
 (`qemu-windows-guests`).
 
 1. Host: `dist/warden doctor --driver qemu` ends with `ok`; `dist/warden
@@ -92,37 +90,25 @@ last step of 11 is `macos-qemu`'s too. Linux guests only: Windows guests are not
    kept one.
 4. The suite: `make driver-conformance DRIVER_CONFORMANCE_FLAGS="--guest
    linux ..."`, both tiers, the flags used recorded.
-5. Comparison, on `macos-qemu`: doctor, setup, image list, image verify and a
-   direct-boot build's output, against a `warden` at the same pin with no
-   driver binary (the linked copy) on the same Mac, run from a buildwarden
-   checkout at the pin, whose `make build` and `make assets` make the Go
-   relay VM that copy boots: they differ only by the relay (the download line,
-   `relay.log`, the relay VM's own refusals and size) and the binary's own
-   changes (the driver list's line, the kit's error prefix, the fix texts
-   for its guest files, the direct-boot kernel's and initramfs's lines of
-   `image verify`, the bug URL, clean's reaping of dead builds, the
-   teardown when `warden` dies, image list's order beside a vz binary, the
-   refresh log's last line, the refusal of `WARDEN_QEMU_BUILD_VNC` and
-   `WARDEN_QEMU_BUILD_MONITOR`, and the refusals of an image's backing chain).
-6. The build link: `make build-link` (no `sudo`), with no other QEMU build
+5. The build link: `make build-link` (no `sudo`), with no other QEMU build
    running, after `make build`; it exits 0, and its evidence directory is
    kept with the run's. On `linux-kvm`, whose host has a public address, that
    address has its line, carried and recorded.
-7. The relay's release: a default build twice, with no relay in the cache
-   (`~/.cache/warden`) before the first: the first says `Downloading relay`,
-   the second does not; `warden inspect` passes, and `relay.log` has `relay
-   <version> started: mode vm`, `<claim token>` and no token. `relay_source` as
-   a local copy of the release with `relay_verify = "manifest"` builds; with
+6. The relay's release: a default build twice, with no relay in the cache
+   (`~/.cache/warden`, on macOS `~/Library/Caches/warden`) before the first: the
+   first says `Downloading relay`, the second does not; `warden inspect` passes,
+   and `relay.log` has `relay <version> started: mode vm`, `<claim token>` and no
+   token. `relay_source` as a local copy of the release with `relay_verify = "manifest"` builds; with
    `relay_verify` naming a wrong `sha256:` it is refused with no QEMU started.
    A copy whose initramfs is an empty file ends the build within seconds, with
    the console's last lines and the path of `relay.log`.
-8. The relay VM's size, read from its QEMU's command line while a build runs:
+7. The relay VM's size, read from its QEMU's command line while a build runs:
    with nothing set, the release's memory and the default CPUs; with
    `relay_memory_mb = 1024` and `relay_cpus = 2`, those, and the build passes.
    `relay_memory_mb = 256` and `relay_cpus = 33` are each refused with no QEMU
    started, and `relay_cpus = 0` by `doctor`. On `macos-qemu` a build with
    `relay_cpus = 32` passes.
-9. One file:
+8. One file:
    - After `make build` alone, copy the driver into an empty directory and
      `warden` into another, neither with a source tree above it. With the
      driver's directory first on `PATH`, and no `go` there: `doctor` ends with
@@ -141,7 +127,7 @@ last step of 11 is `macos-qemu`'s too. Linux guests only: Windows guests are not
    - A driver made by plain `go build ./cmd/warden-driver-qemu` is refused by
      `doctor` and by a build, with `this warden-driver-qemu was built without
      its guest files` and its fix, and no QEMU starts.
-10. A release's file, from the artifact `release` of the dry run at the pushed
+9. A release's file, from the artifact `release` of the dry run at the pushed
     head, downloaded as [`docs/releasing.md`](docs/releasing.md), "A dry run",
     says, its execute permission restored there. `macos-qemu` takes
     `darwin-arm64` and `linux-kvm` `linux-amd64`:
@@ -156,7 +142,7 @@ last step of 11 is `macos-qemu`'s too. Linux guests only: Windows guests are not
       there: `doctor` ends with `ok`; `warden image prepare --driver qemu
       alpine:3.21`, then a direct-boot build and one with `--image` on the file
       that prints pass, each with `--script`, and `warden inspect` on both.
-11. Images by name, `--image` or `image` in `warden.toml`, with an image cache made
+10. Images by name, `--image` or `image` in `warden.toml`, with an image cache made
     for this case (`HOME`, or on Linux `XDG_CACHE_HOME`, set to a new
     directory), so that the machine's is not cleared:
     - One `warden.toml` with `image = "ubuntu:24.04"`: the first build downloads
@@ -176,8 +162,6 @@ last step of 11 is `macos-qemu`'s too. Linux guests only: Windows guests are not
     - Two first builds of one image at once: one download, and both pass.
     - A build of an image not prepared, with `qemu-img` or the firmware out of
       reach, is refused before any download.
-    - On `macos-qemu`, with no `warden-driver-qemu` found: a name's refusal names
-      the old copy compiled into `warden`. That copy does not run on x86-64.
 
 `qemu-any`, an arm64 Linux host, waits for a machine.
 

@@ -9,12 +9,11 @@ connects only through the relay. Network isolation is topological — the build 
 network path passes through the relay.
 
 The driver is the program `warden-driver-qemu`, which `warden` runs through
-the driver contract. `warden` finds it on `PATH`, else beside itself, and
-then runs it in place of the old copy compiled into `warden`, which is frozen;
-`warden driver list` shows which runs
+the driver contract. `warden` finds it on `PATH`, else among the drivers it
+installed, else beside itself; `warden driver list` shows which file runs
 ([Where a driver comes from](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/drivers.md#where-a-driver-comes-from)).
-[Installation](installation.md) takes it from a release, or builds it with
-`warden` beside it. It is one file: what it puts into a build VM is embedded in it when it is built
+[Installation](installation.md) has how `warden` downloads it, and how to take it
+from a release or build it yourself. It is one file: what it puts into a build VM is embedded in it when it is built
 ([Setup](#setup)), so it can be copied anywhere by itself.
 
 ## Requirements
@@ -57,8 +56,8 @@ dnf install qemu-system-aarch64 qemu-img edk2-aarch64     # arm64
 
 ## Setup
 
-Take the driver from a [release](installation.md#from-a-release), or build it in
-this repository:
+Let `warden` [install the driver](installation.md#first-time-qemu-setup), or build it
+in this repository:
 ```sh
 make build
 ```
@@ -103,7 +102,7 @@ The relay VM is the `linux-vm/v1` entry of a
 [buildwarden-relay](https://github.com/buildwarden/buildwarden-relay) release:
 a kernel and an initramfs whose one service is the relay. The driver runs one
 release unless you name another, `v1.0.0-dev.1`, which it downloads once into
-`~/.cache/warden` and says so:
+`~/.cache/warden` (`~/Library/Caches/warden` on macOS) and says so:
 
 ```
 [warden] Downloading relay 1.0.0-dev.1 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/
@@ -196,7 +195,8 @@ downloads it, and says so; later ones use that copy:
 `warden image prepare --driver qemu <name>` prepares an image without a build, and
 prints its file. It also takes `alpine`, `ubuntu` and `debian`, which mean the
 version this driver holds for each; a build refuses them as not specific enough.
-Images are cached in `~/.cache/warden/images/`, and `warden image list --driver
+Images are cached in `~/.cache/warden/images/`
+(`~/Library/Caches/warden/images/` on macOS), and `warden image list --driver
 qemu` lists them.
 
 An image that is replaced while a build is starting, by an update or by another
@@ -260,7 +260,7 @@ for this driver alone (see the
 for the evaluation grace rules, which are the same, and the same report of a
 re-prepare that cannot start). The background re-prepare is
 `warden-driver-qemu image-prepare`, with its log in
-`~/.cache/warden/images/prepare-windows-<arch>.log` and its result in
+`prepare-windows-<arch>.log` in that images directory and its result in
 `prepare-windows-<arch>.result.json` beside it.
 [`tools/win-image-prep`](../tools/win-image-prep/README.md) notes how the
 install media are prepared.

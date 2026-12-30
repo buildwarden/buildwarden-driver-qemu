@@ -1,8 +1,8 @@
 # Installation
 
-The driver is one file, which a [release](#from-a-release) has ready for each
-host, or which is [built from this repository](#from-source). Either way it
-needs QEMU on the host.
+The driver is one file, which `warden` [downloads](#first-time-qemu-setup). You
+can also install a [release's](#from-a-release) by hand, or [build it from this
+repository](#from-source). Either way it needs QEMU on the host.
 
 ## QEMU driver
 
@@ -24,13 +24,39 @@ apt install qemu-system-arm qemu-utils qemu-efi-aarch64
 sudo usermod -aG kvm $USER       # then log in again
 ```
 
-## From a release
+## First-time QEMU Setup
 
 It needs `warden` later than v0.7.0-dev.9, and no Go. For a build to take an
 image by name (`--image ubuntu:24.04`), it needs `warden` later than
 v0.7.0-dev.10: with an older one a build takes a file only, and a name ends in
-`no such file` ([Cloud Images](driver.md#cloud-images)). Take your host's file from
-the [releases](https://github.com/buildwarden/buildwarden-driver-qemu/releases),
+`no such file` ([Cloud Images](driver.md#cloud-images)).
+
+A `warden` later than v0.7.0-dev.10 downloads the driver by itself, from
+[BuildWarden's driver registry](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#driver-registries),
+when a build needs it and it is not installed. To install it ahead of that:
+
+```sh
+warden driver install qemu
+warden driver list               # qemu: installed
+warden doctor --driver qemu
+```
+
+v0.7.0-dev.10 downloads no driver by itself and knows no registry, so name
+BuildWarden's in the first of these commands:
+
+```sh
+WARDEN_REGISTRIES=https://buildwarden.github.io/buildwarden-registry warden driver install qemu
+```
+
+Install the driver with that version even if `--driver qemu` seems to work without:
+versions up to it have an old qemu driver compiled into them, which they run when
+they find no other. This documentation is not about that one, and a later `warden`
+has none.
+
+## From a release
+
+By hand, take your host's file from the
+[releases](https://github.com/buildwarden/buildwarden-driver-qemu/releases),
 and its registry entry, which has the file's digest:
 
 | Host | `host` below |
@@ -52,12 +78,13 @@ The last line prints the entry's `location` when the file has the digest there,
 and nothing when it has not (`sha256sum` does as well as `shasum -a 256`). The
 digest shows that the file is the one released, not who made it: nothing is
 signed. Then save the file as `warden-driver-qemu` beside `warden`, or in a
-directory on `PATH`:
+directory on `PATH`. `warden` looks on `PATH` first, then among the drivers it
+installed, then beside itself:
 
 ```sh
 chmod +x warden-driver-qemu-$host
 mv warden-driver-qemu-$host "$(dirname "$(command -v warden)")/warden-driver-qemu"
-warden driver list               # qemu: this file, not "linked", warden's old copy
+warden driver list               # qemu: this file
 warden doctor --driver qemu
 ```
 
@@ -76,8 +103,6 @@ Building needs Go (the version `go.mod` names), `curl`, `cpio`, `gzip`, `tar`
 and `sha256sum` or `shasum`, and the first time the network: `make build`
 downloads the build VM's kernel and busybox once.
 
-### First-time QEMU Setup
-
 ```sh
 make build                       # dist/: the driver, with its guest files, and warden
 dist/warden doctor --driver qemu
@@ -93,8 +118,8 @@ another. `GOOS` and `GOARCH` build it for another host.
 ## The relay
 
 The relay is not built: the first build downloads the driver's relay release
-into `~/.cache/warden`. For a host with no way to it, see `relay_source` in
-[The relay](driver.md#the-relay).
+into `~/.cache/warden` (`~/Library/Caches/warden` on macOS). For a host with no
+way to it, see `relay_source` in [The relay](driver.md#the-relay).
 
 ## Upgrading
 
@@ -110,8 +135,3 @@ image verify` then names each of the kernel and initramfs it had recorded
 A driver from before it ran a relay release left `relay-vm-vmlinuz`,
 `relay-vm-initramfs.cpio.gz` and `warden-relay-linux-*` in `dist/`: nothing
 reads them, and they can be removed.
-
-`warden` also has an old copy of the qemu driver compiled into it, which is
-frozen and gets no changes. It runs that copy only when it finds no
-`warden-driver-qemu`, and the copy boots VMs on arm64 hosts only. Put this
-repository's driver beside `warden`, or on `PATH`, to run it instead.

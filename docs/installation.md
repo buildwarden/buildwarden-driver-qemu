@@ -28,8 +28,9 @@ sudo usermod -aG kvm $USER       # then log in again
 
 It needs `warden` later than v0.7.0-dev.9, and no Go. For a build to take an
 image by name (`--image ubuntu:24.04`), it needs `warden` later than
-v0.7.0-dev.10: with an older one a build takes a file only, and a name ends in
-`no such file` ([Cloud Images](driver.md#cloud-images)).
+v0.7.0-dev.10 and a driver later than v1.0.0-dev.1: with an older `warden` or
+driver a build takes a file only, and stops at a name ([Cloud
+Images](driver.md#cloud-images)).
 
 A `warden` later than v0.7.0-dev.10 downloads the driver by itself, from
 [BuildWarden's driver registry](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#driver-registries),

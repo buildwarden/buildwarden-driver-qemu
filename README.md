@@ -36,7 +36,8 @@ which the driver downloads ([The relay](docs/driver.md#the-relay)).
 ## Installing
 
 `warden` later than v0.7.0-dev.10 downloads the driver when a build needs it, and
-`warden driver install qemu` installs it at any time:
+`warden driver install qemu` installs it at any time; v0.7.0-dev.10 must also be
+told the registry:
 [Installation](docs/installation.md#first-time-qemu-setup). Each
 [release](https://github.com/buildwarden/buildwarden-driver-qemu/releases)
 has it as one file per host.

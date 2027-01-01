@@ -29,9 +29,10 @@ from a release or build it yourself. It is one file: what it puts into a build V
 - For builds from a disk image (`--image`), UEFI firmware: on macOS
   it comes with QEMU; on Linux it is OVMF on x86-64 and AAVMF on arm64, each a
   package below. A direct-boot build and the relay VM need none.
-- `warden` later than 0.7.0-dev.9: that one and any older one refuse the
-  driver, whose `describe` leaves out a capability they require. For an image
-  by name, `warden` later than 0.7.0-dev.10. `make build` builds one at the kit pin.
+- `warden` v0.7.0-dev.10 or later: an older one refuses the driver, whose
+  `describe` leaves out a capability it requires. For an image by name, `warden`
+  v0.7.0-dev.11 or later and this driver at v1.0.0-dev.2 or later. `make build`
+  builds both, `warden` at the kit pin.
 - A macOS or Linux host: on Windows the driver refuses builds and `doctor`
   ([The build link](#the-build-link)); use the hyperv driver there.
 
@@ -101,11 +102,11 @@ the fix (an off-host DNS server, or `[vm] dns`).
 The relay VM is the `linux-vm/v1` entry of a
 [buildwarden-relay](https://github.com/buildwarden/buildwarden-relay) release:
 a kernel and an initramfs whose one service is the relay. The driver runs one
-release unless you name another, `v1.0.0-dev.1`, which it downloads once into
+release unless you name another, `v1.0.0-dev.2`, which it downloads once into
 `~/.cache/warden` (`~/Library/Caches/warden` on macOS) and says so:
 
 ```
-[warden] Downloading relay 1.0.0-dev.1 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/
+[warden] Downloading relay 1.0.0-dev.2 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.2/
 ```
 
 These keys, in `[driver.qemu]` for this driver alone or in `[driver]` for
@@ -123,7 +124,7 @@ has what each accepts):
 
 ```toml
 [driver.qemu]
-relay_source = "/srv/relay/v1.0.0-dev.1"
+relay_source = "/srv/relay/v1.0.0-dev.2"
 relay_verify = "manifest"
 relay_memory_mb = 1024
 relay_cpus = 2
@@ -137,13 +138,16 @@ what depends on the release, `relay_memory_mb`'s least value among it, is
 checked by the build. To use a release with no network, download its files
 into a directory and name it as `relay_source`.
 
+A release of BuildWarden's relay older than `1.0.0-dev.1` is refused before any
+VM starts, whatever the build sets: its manifest names a mode, `host`, that a
+relay's release no longer has. Name a later release.
+
 The files are copied into the build's work directory before they are checked,
 and QEMU boots the copies.
 
-This release also takes `[relay] trailing_download_timeout_seconds`, how long
-the relay waits, when a build completes, for downloads still running
+The relay also takes `[relay] trailing_download_timeout_seconds`, how long
+it waits, when a build completes, for downloads still running
 ([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#downloads-still-running-when-a-build-completes-relay-trailing_download_timeout_seconds)).
-With an older one in `relay_source`, a build that sets it stops at the claim.
 
 **`relay.log`**, in the build's output directory, is the relay VM's console:
 its kernel's lines, the relay's own, and what its QEMU wrote to standard
@@ -189,8 +193,9 @@ downloads it, and says so; later ones use that copy:
   image is not prepared. `--auto-update`, or `[vm] auto_update = true`, makes each
   build look for a newer image first
   ([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md)).
-- Names need a `warden` that has them ([Requirements](#requirements)). With an older one,
-  a name ends in `build image <path>: no such file`: name a file.
+- Names need `warden` v0.7.0-dev.11 or later and this driver at v1.0.0-dev.2 or later
+  ([Requirements](#requirements)). With an older one of either, a build stops at a
+  name (an older `warden` says `build image <path>: no such file`): name a file.
 
 `warden image prepare --driver qemu <name>` prepares an image without a build, and
 prints its file. It also takes `alpine`, `ubuntu` and `debian`, which mean the

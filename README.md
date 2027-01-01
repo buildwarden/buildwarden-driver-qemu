@@ -27,7 +27,7 @@ the order of the phases:
 - `docs/`: the [driver's guide](docs/driver.md), its
   [installation](docs/installation.md) and [how it is released](docs/releasing.md).
 
-`go.mod` requires `github.com/buildwarden/buildwarden` at a commit, the kit
+`go.mod` requires `github.com/buildwarden/buildwarden` at a release, the kit
 pin. `warden`, `warden-io` and the contract's conformance suite are taken
 from that pin too, never from a checkout. The relay is a release of
 [`buildwarden/buildwarden-relay`](https://github.com/buildwarden/buildwarden-relay),
@@ -35,7 +35,7 @@ which the driver downloads ([The relay](docs/driver.md#the-relay)).
 
 ## Installing
 
-`warden` later than v0.7.0-dev.10 downloads the driver when a build needs it, and
+`warden` v0.7.0-dev.11 or later downloads the driver when a build needs it, and
 `warden driver install qemu` installs it at any time; v0.7.0-dev.10 must also be
 told the registry:
 [Installation](docs/installation.md#first-time-qemu-setup). Each

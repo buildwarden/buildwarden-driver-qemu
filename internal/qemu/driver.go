@@ -1,7 +1,7 @@
 // Package qemu is the qemu driver, which cmd/warden-driver-qemu runs through
-// the driver contract: a copy of buildwarden's driver/qemu at the kit pin
-// (go.mod), with the commands the kit calls (command.go), reap, its state
-// file and the background refresh it starts of itself added.
+// the driver contract, built on the kit at the version go.mod requires: run,
+// the other commands the kit calls (command.go), reap, its state file and the
+// background refresh it starts of itself.
 package qemu
 
 import (

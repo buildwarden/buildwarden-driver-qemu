@@ -26,13 +26,12 @@ sudo usermod -aG kvm $USER       # then log in again
 
 ## First-time QEMU Setup
 
-It needs `warden` later than v0.7.0-dev.9, and no Go. For a build to take an
-image by name (`--image ubuntu:24.04`), it needs `warden` later than
-v0.7.0-dev.10 and a driver later than v1.0.0-dev.1: with an older `warden` or
-driver a build takes a file only, and stops at a name ([Cloud
-Images](driver.md#cloud-images)).
+It needs `warden` v0.7.0-dev.10 or later, and no Go. For a build to take an
+image by name (`--image ubuntu:24.04`), it needs `warden` v0.7.0-dev.11 or later
+and this driver at v1.0.0-dev.2 or later: with an older `warden` or driver a build
+takes a file only, and stops at a name ([Cloud Images](driver.md#cloud-images)).
 
-A `warden` later than v0.7.0-dev.10 downloads the driver by itself, from
+`warden` v0.7.0-dev.11 or later downloads the driver by itself, from
 [BuildWarden's driver registry](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#driver-registries),
 when a build needs it and it is not installed. To install it ahead of that:
 
@@ -67,7 +66,7 @@ and its registry entry, which has the file's digest:
 | Linux on arm64 | `linux-arm64` |
 
 ```sh
-version=v1.0.0-dev.1
+version=v1.0.0-dev.2
 host=darwin-arm64
 base=https://github.com/buildwarden/buildwarden-driver-qemu/releases/download/$version
 curl -fLO $base/warden-driver-qemu-$host
@@ -111,7 +110,7 @@ dist/warden driver list          # qemu: beside warden
 ```
 
 `dist/warden` finds `dist/warden-driver-qemu` beside itself and runs it. The
-driver is one file, about 43 MB for x86-64 Linux and 39 MB for an arm64 Mac:
+driver is one file, about 44 MB for x86-64 Linux and 40 MB for an arm64 Mac:
 to install it elsewhere, copy it beside another `warden` or into a directory on
 `PATH`. It says that its version is `dev`; `make build VERSION=<version>` gives it
 another. `GOOS` and `GOARCH` build it for another host.

@@ -57,8 +57,7 @@ make build-link   # after make build, on macOS or Linux
 `dist/warden` then runs `dist/warden-driver-qemu` for `--driver qemu`; see
 [Installation](docs/installation.md).
 
-Work lands on the program trunk, `program/componentization`, by merged pull
-requests only, and reaches `main` in the program's landing merge.
+Work lands on `main`, by merged pull requests only.
 
 ## License
 

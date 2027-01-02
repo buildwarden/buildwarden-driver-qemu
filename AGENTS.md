@@ -167,9 +167,8 @@ KVM) validate, from this repository at the pushed head, with no other
 
 ## Working here
 
-- `program/componentization` is the program trunk. It is not a trunk: it moves only by
-  merged pull requests, and no agent pushes to it directly, force-pushes it or
-  deletes it.
+- `main` is the trunk. It moves only by merged pull requests: no agent pushes
+  to it, force-pushes it or deletes it.
 - Never push `main`, force-push, or delete a remote branch (FLOW-16, FLOW-17).
 - Agent sessions are recorded only to `buildwarden/buildwarden-sessions` (FLOW-18):
   `.entire/settings.json` names it, and the `sessions-private` check enforces
